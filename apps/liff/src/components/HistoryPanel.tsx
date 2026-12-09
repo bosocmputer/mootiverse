@@ -151,12 +151,31 @@ interface MemoryUpcomingEvent {
   checkedInAt?: string | null;
 }
 
+interface MemoryOpenPrediction {
+  id: string;
+  date: string;
+  discipline: string;
+  summary: string;
+  targetWindow?: string;
+  status: "open" | "hit" | "partial" | "missed";
+  checkedAt?: string | null;
+}
+
+interface PredictionStats {
+  totalChecked: number;
+  hits: number;
+  partials: number;
+  misses: number;
+}
+
 interface UserMemoryState {
   coreProfile: Record<string, string>;
   activeTopics: MemoryActiveTopic[];
   lifeChapters: MemoryLifeChapter[];
   keyPeople?: MemoryKeyPerson[];
   upcomingEvents?: MemoryUpcomingEvent[];
+  openPredictions?: MemoryOpenPrediction[];
+  predictionStats?: PredictionStats;
   stylePreferences: MemoryStylePreferences;
 }
 
@@ -643,7 +662,8 @@ export function HistoryPanel({
       | "activeTopics"
       | "lifeChapters"
       | "keyPeople"
-      | "upcomingEvents",
+      | "upcomingEvents"
+      | "openPredictions",
     key: string
   ) => {
     if (!idToken || deletingMemoryKey) return;
@@ -710,6 +730,53 @@ export function HistoryPanel({
       } | null;
       if (!res.ok || !body?.ok || !body.state) {
         throw new Error(body?.error || `ปิดเรื่องไม่สำเร็จ (${res.status})`);
+      }
+      setData((prev) => {
+        if (!prev) return prev;
+        const nextFlat: Record<string, unknown> = { ...body.state!.coreProfile };
+        for (const t of body.state!.activeTopics) {
+          if (!(t.key in nextFlat)) nextFlat[t.key] = t.summary;
+        }
+        return {
+          ...prev,
+          user: {
+            ...prev.user,
+            memory_state: body.state!,
+            profile_summary: nextFlat
+          }
+        };
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDeletingMemoryKey(null);
+    }
+  };
+
+  const handleVerifyPrediction = async (
+    id: string,
+    verdict: "hit" | "partial" | "missed"
+  ) => {
+    if (!idToken || deletingMemoryKey) return;
+    const lockKey = `verify:${id}`;
+    setDeletingMemoryKey(lockKey);
+    setError(null);
+    try {
+      const res = await fetch("/api/sessions/memory/verify-prediction", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ id, verdict })
+      });
+      const body = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        state?: UserMemoryState;
+        error?: string;
+      } | null;
+      if (!res.ok || !body?.ok || !body.state) {
+        throw new Error(body?.error || `บันทึกผลคำทำนายไม่สำเร็จ (${res.status})`);
       }
       setData((prev) => {
         if (!prev) return prev;
@@ -831,9 +898,76 @@ export function HistoryPanel({
   const lifeChapters = memState?.lifeChapters ?? [];
   const keyPeople = memState?.keyPeople ?? [];
   const upcomingEvents = memState?.upcomingEvents ?? [];
+  const openPredictions = memState?.openPredictions ?? [];
+  const predictionStats = memState?.predictionStats;
   const stylePref = memState?.stylePreferences ?? {};
   const memoryOptOut = Boolean(data?.user.memory_opt_out);
   const hasStructuredMemory = Boolean(memState);
+
+  const handleShareJourneyCard = () => {
+    const sessions = data?.sessions ?? [];
+    const latestPalm = sessions.find((s) => s.reading_type === "palmistry" && s.palm_analysis);
+    const latestTarot = sessions.find(
+      (s) => s.reading_type !== "palmistry" && (s.ai_summary || (s.cards_drawn?.cards?.length ?? 0) > 0)
+    );
+    const latestPalmHeadline =
+      latestPalm?.palm_analysis?.headline?.trim() || null;
+    const latestTarotHeadline = latestTarot?.ai_summary
+      ? latestTarot.ai_summary
+          .split("\n")
+          .find((l) => l.trim().startsWith("หัวข้อ:"))
+          ?.replace("หัวข้อ:", "")
+          .trim() ||
+        latestTarot.ai_summary.split("\n")[0]?.trim().slice(0, 60) ||
+        null
+      : null;
+
+    const topThemes: string[] = [];
+    for (const ev of upcomingEvents) {
+      topThemes.push(`นัดสำคัญ (${formatShortBangkokDate(ev.eventDate)}): ${ev.title}`);
+    }
+    for (const t of activeTopics) {
+      if (topThemes.length >= 3) break;
+      topThemes.push(`${TOPIC_LABEL_MAP[t.key] ?? t.key}: ${t.summary}`);
+    }
+    for (const ch of lifeChapters) {
+      if (topThemes.length >= 3) break;
+      topThemes.push(`${ch.period}: ${ch.summary}`);
+    }
+
+    const styleSummary =
+      stylePref.tone === "direct_candid"
+        ? "ชอบคำทำนายตรงประเด็น"
+        : stylePref.tone === "warm_gentle"
+          ? "ชอบโทนอบอุ่นให้กำลังใจ"
+          : null;
+
+    const now = new Date();
+    const bkkMonth = now.getMonth();
+    const beYear = now.getFullYear() + 543;
+    const formattedPeriodTh = `เส้นทางชีวิต · ${THAI_SHORT_MONTHS[bkkMonth] ?? ""} ${beYear}`;
+
+    setShareData({
+      kind: "journey",
+      formattedPeriodTh,
+      nickname: data?.user.nickname ?? null,
+      astrologyLabel: data?.user.astrology?.label ?? null,
+      buddhaPostureTh: data?.user.astrology?.buddhaPostureTh ?? null,
+      totalReadings: sessions.length,
+      accuracyHits:
+        (predictionStats?.hits ?? 0) + (predictionStats?.partials ?? 0),
+      accuracyChecked: predictionStats?.totalChecked ?? 0,
+      topThemes,
+      latestPalmHeadline,
+      latestTarotHeadline,
+      styleLabel: styleSummary,
+      blessingText:
+        data?.user.astrology?.meritSuggestionTh
+          ? `จังหวะนี้ขอให้ใจมั่นคงและมีสติ เสริมพลังบวกด้วยการ${data.user.astrology.meritSuggestionTh}นะคะ`
+          : "ทุกจังหวะชีวิตกำลังพาคุณเติบโตอย่างงดงาม ขอให้มั่นใจในทุกก้าวที่ตัดสินใจนะคะ",
+      tellerName: "Mootiverse · จักรวาลแห่งโชคชะตา"
+    });
+  };
 
   return (
     <div className="my-2 space-y-6 text-left">
@@ -964,6 +1098,50 @@ export function HistoryPanel({
           </dl>
         )}
 
+        {/* My Destiny Journey Identity Card */}
+        {!editingProfile && data && (
+          <div className="mt-3.5 rounded-2xl border border-[#D4AF6A]/35 bg-gradient-to-br from-[#1B122A] to-[#110B1B] p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Sparkles className="h-4 w-4 text-[#ECD29E]" />
+                <span className="font-display text-sm font-semibold text-[#F5F0FA]">
+                  My Destiny Journey
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleShareJourneyCard}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#D4AF6A] px-3 py-1.5 text-[11px] font-semibold text-[#0B0712] transition hover:bg-[#ECD29E]"
+              >
+                <Share2 className="h-3.5 w-3.5" />
+                การ์ดเส้นทางดวง (9:16)
+              </button>
+            </div>
+            <div className="mt-2.5 grid grid-cols-3 gap-2 text-center">
+              <div className="rounded-xl border border-[#2E2245] bg-[#0B0712]/70 px-2 py-2">
+                <div className="text-[10px] text-[#B0A2C6]">ดูดวงสะสม</div>
+                <div className="mt-0.5 text-sm font-semibold text-[#ECD29E] tabular-nums">
+                  {data.sessions.length} รอบ
+                </div>
+              </div>
+              <div className="rounded-xl border border-[#2E2245] bg-[#0B0712]/70 px-2 py-2">
+                <div className="text-[10px] text-[#B0A2C6]">นัด & เรื่องสำคัญ</div>
+                <div className="mt-0.5 text-sm font-semibold text-[#F5F0FA] tabular-nums">
+                  {activeTopics.length + upcomingEvents.length} เรื่อง
+                </div>
+              </div>
+              <div className="rounded-xl border border-[#2E2245] bg-[#0B0712]/70 px-2 py-2">
+                <div className="text-[10px] text-[#B0A2C6]">เช็กความแม่น</div>
+                <div className="mt-0.5 text-sm font-semibold text-[#6EC29C] tabular-nums">
+                  {predictionStats && predictionStats.totalChecked > 0
+                    ? `${predictionStats.hits + predictionStats.partials}/${predictionStats.totalChecked}`
+                    : `${openPredictions.length} รอเช็ก`}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* 4-Tier Personal Memory Display */}
         <div className="mt-4 space-y-3 rounded-2xl border border-[#2E2245] bg-[#140E20] p-3.5">
           <div className="flex items-center justify-between gap-2">
@@ -985,12 +1163,13 @@ export function HistoryPanel({
             activeTopics.length === 0 &&
             lifeChapters.length === 0 &&
             keyPeople.length === 0 &&
-            upcomingEvents.length === 0 ? (
+            upcomingEvents.length === 0 &&
+            openPredictions.length === 0 ? (
               <p className="text-xs text-[#B0A2C6]">
                 ยังไม่มีเรื่องราวที่บันทึกไว้เพิ่มเติมจากการสนทนา
               </p>
             ) : (
-              <div className="space-y-3">
+              <div className="space-y-3 border-l-2 border-[#433263] pl-3">
                 {upcomingEvents.length > 0 && (
                   <div className="space-y-1.5">
                     <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#ECD29E]">
@@ -1158,6 +1337,84 @@ export function HistoryPanel({
                                 className="rounded p-1 text-[#B0A2C6] transition hover:bg-[#27131D] hover:text-[#E07A85] disabled:opacity-40"
                               >
                                 <X className={`h-3.5 w-3.5 ${busy ? "animate-pulse" : ""}`} />
+                              </button>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )}
+
+                {openPredictions.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#ECD29E]">
+                      <Sparkles className="h-3.5 w-3.5" />
+                      คำทำนายที่รอตรวจผลจริง (Prediction Check-in)
+                    </div>
+                    <ul className="space-y-2">
+                      {openPredictions.map((pred) => {
+                        const busy =
+                          deletingMemoryKey === `verify:${pred.id}` ||
+                          deletingMemoryKey === `openPredictions:${pred.id}`;
+                        const discLabel =
+                          pred.discipline === "palmistry" ? "ลายมือ" : "ไพ่ทาโรต์";
+                        return (
+                          <li
+                            key={pred.id}
+                            className="space-y-2 rounded-xl border border-[#433263] bg-[#0B0712] px-3 py-2.5 text-xs text-[#F5F0FA]"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                                  <span className="rounded-full bg-[#1E1530] px-2 py-0.5 font-medium text-[#ECD29E]">
+                                    {discLabel}
+                                  </span>
+                                  <span className="text-[#B8A3E3] tabular-nums">
+                                    {formatShortBangkokDate(pred.date)}
+                                  </span>
+                                  {pred.targetWindow && (
+                                    <span className="text-[#B0A2C6]">· {pred.targetWindow}</span>
+                                  )}
+                                </div>
+                                <p className="mt-1 break-words text-[#F5F0FA]">{pred.summary}</p>
+                              </div>
+                              <button
+                                type="button"
+                                aria-label={`ลบคำทำนาย ${pred.summary}`}
+                                disabled={Boolean(deletingMemoryKey)}
+                                onClick={() =>
+                                  void handleDeleteMemoryItem("openPredictions", pred.id)
+                                }
+                                className="shrink-0 rounded p-0.5 text-[#B0A2C6] transition hover:bg-[#27131D] hover:text-[#E07A85] disabled:opacity-40"
+                              >
+                                <X className={`h-3.5 w-3.5 ${busy ? "animate-pulse" : ""}`} />
+                              </button>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={Boolean(deletingMemoryKey)}
+                                onClick={() => void handleVerifyPrediction(pred.id, "hit")}
+                                className="rounded-lg border border-[#6EC29C]/40 bg-[#132B24] px-2.5 py-1 text-[10px] font-medium text-[#6EC29C] transition hover:bg-[#193A30] disabled:opacity-40"
+                              >
+                                ตรงจริง
+                              </button>
+                              <button
+                                type="button"
+                                disabled={Boolean(deletingMemoryKey)}
+                                onClick={() => void handleVerifyPrediction(pred.id, "partial")}
+                                className="rounded-lg border border-[#D4AF6A]/40 bg-[#241B12] px-2.5 py-1 text-[10px] font-medium text-[#ECD29E] transition hover:bg-[#312518] disabled:opacity-40"
+                              >
+                                ใกล้เคียง
+                              </button>
+                              <button
+                                type="button"
+                                disabled={Boolean(deletingMemoryKey)}
+                                onClick={() => void handleVerifyPrediction(pred.id, "missed")}
+                                className="rounded-lg border border-[#2E2245] bg-[#140E20] px-2.5 py-1 text-[10px] font-medium text-[#B0A2C6] transition hover:border-[#E07A85]/50 hover:text-[#E07A85] disabled:opacity-40"
+                              >
+                                ยังไม่เกิด
                               </button>
                             </div>
                           </li>

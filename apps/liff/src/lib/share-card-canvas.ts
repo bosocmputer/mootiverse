@@ -67,6 +67,23 @@ export type ShareCardData =
       lines: SharePalmLineItem[];
       tellerName?: string;
       tellerAvatarUrl?: string;
+    }
+  | {
+      kind: "journey";
+      formattedPeriodTh: string;
+      nickname?: string | null;
+      astrologyLabel?: string | null;
+      buddhaPostureTh?: string | null;
+      totalReadings: number;
+      accuracyHits: number;
+      accuracyChecked: number;
+      topThemes: string[];
+      latestPalmHeadline?: string | null;
+      latestTarotHeadline?: string | null;
+      styleLabel?: string | null;
+      blessingText: string;
+      tellerName?: string;
+      tellerAvatarUrl?: string;
     };
 
 const CANVAS_W = 1080;
@@ -277,10 +294,14 @@ export async function renderShareCardPng(
 
   const tellerName =
     data.tellerName?.trim() ||
-    (data.kind === "daily" ? "Mootiverse · จักรวาลแห่งโชคชะตา" : "หมอดูคำออย");
+    (data.kind === "daily" || data.kind === "journey"
+      ? "Mootiverse · จักรวาลแห่งโชคชะตา"
+      : "หมอดูคำออย");
   const tellerAvatar =
     data.tellerAvatarUrl?.trim() ||
-    (data.kind === "daily" ? "/images/mootiverse-mark.png?v=2" : "/images/mordoo_khamoi.jpg");
+    (data.kind === "daily" || data.kind === "journey"
+      ? "/images/mootiverse-mark.png?v=2"
+      : "/images/mordoo_khamoi.jpg");
 
   if (typeof document !== "undefined" && document.fonts?.ready) {
     await document.fonts.ready.catch(() => {});
@@ -335,9 +356,11 @@ export async function renderShareCardPng(
   ctx.fillText(
     data.kind === "daily"
       ? "ไพ่พลังใจ & สีเสื้อมงคล"
-      : data.kind === "palm"
-        ? `บันทึกวิเคราะห์ลายมือจาก${tellerName}`
-        : `บันทึกคำทำนายจาก${tellerName}`,
+      : data.kind === "journey"
+        ? "เส้นทางดวงชะตาของคุณ (Destiny Journey)"
+        : data.kind === "palm"
+          ? `บันทึกวิเคราะห์ลายมือจาก${tellerName}`
+          : `บันทึกคำทำนายจาก${tellerName}`,
     CANVAS_W / 2,
     132
   );
@@ -353,20 +376,155 @@ export async function renderShareCardPng(
         ]
           .filter(Boolean)
           .join(" · ")
-      : data.kind === "palm"
+      : data.kind === "journey"
         ? [
-            data.formattedDateTh,
-            data.handSideLabel,
-            data.focusTopic?.trim() || null
+            data.formattedPeriodTh,
+            data.nickname?.trim() ? `คุณ${data.nickname.trim()}` : null,
+            data.astrologyLabel?.trim() || null
           ]
             .filter(Boolean)
             .join(" · ")
-        : [data.formattedDateTh, data.spreadName?.trim() || null]
-            .filter(Boolean)
-            .join(" · ");
+        : data.kind === "palm"
+          ? [
+              data.formattedDateTh,
+              data.handSideLabel,
+              data.focusTopic?.trim() || null
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          : [data.formattedDateTh, data.spreadName?.trim() || null]
+              .filter(Boolean)
+              .join(" · ");
   ctx.fillText(subtitleText, CANVAS_W / 2, 182);
 
-  if (data.kind === "daily") {
+  if (data.kind === "journey") {
+    const boxX = 84;
+    const boxW = CANVAS_W - 168;
+    let curY = 236;
+
+    // 1. Identity Hero Box
+    drawRoundedRectPath(ctx, boxX, curY, boxW, 250, 28);
+    ctx.fillStyle = "#140E20";
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = "rgba(212, 175, 106, 0.45)";
+    ctx.stroke();
+
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#F5F0FA";
+    ctx.font = `700 44px ${FONT_DISPLAY}`;
+    const heroTitle = data.nickname?.trim()
+      ? `คุณ${data.nickname.trim()}`
+      : "ลูกดวงคนพิเศษของ Mootiverse";
+    ctx.fillText(heroTitle, CANVAS_W / 2, curY + 84);
+
+    ctx.fillStyle = "#ECD29E";
+    ctx.font = `500 28px ${FONT_SANS}`;
+    const identitySub = [
+      data.astrologyLabel?.trim() || null,
+      data.buddhaPostureTh?.trim() ? `พระประจำวัน: ${data.buddhaPostureTh.trim()}` : null
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    if (identitySub) {
+      ctx.fillText(identitySub.slice(0, 48), CANVAS_W / 2, curY + 140);
+    }
+
+    const statLine = [
+      `ดูดวงสะสม ${data.totalReadings} ครั้ง`,
+      data.accuracyChecked > 0
+        ? `ผลตรง/ใกล้เคียง ${data.accuracyHits}/${data.accuracyChecked} ข้อ`
+        : data.styleLabel?.trim() || "บันทึกความจำเฉพาะบุคคล"
+    ].join("  •  ");
+    ctx.fillStyle = "#D9CFE8";
+    ctx.font = `500 26px ${FONT_SANS}`;
+    ctx.fillText(statLine, CANVAS_W / 2, curY + 202);
+    curY += 280;
+
+    // 2. Cross-Discipline Highlights Box
+    const palmText = data.latestPalmHeadline?.trim() || "ยังไม่เคยสแกนลายมือ (รอให้หมอดูคำออยช่วยดู)";
+    const tarotText = data.latestTarotHeadline?.trim() || "ยังไม่เคยเปิดไพ่ทาโรต์กับเซีย (Seer)";
+    ctx.font = `400 29px ${FONT_SANS}`;
+    const palmWrapped = wrapThaiText(ctx, `ลายมือ: ${palmText}`, boxW - 80, 2);
+    const tarotWrapped = wrapThaiText(ctx, `ไพ่ทาโรต์: ${tarotText}`, boxW - 80, 2);
+    const crossH = 98 + (palmWrapped.length + tarotWrapped.length) * 44 + 26;
+
+    drawRoundedRectPath(ctx, boxX, curY, boxW, crossH, 26);
+    ctx.fillStyle = "#1E1530";
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = "#433263";
+    ctx.stroke();
+
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#ECD29E";
+    ctx.font = `600 27px ${FONT_SANS}`;
+    ctx.fillText("พลังเชื่อมโยงข้ามศาสตร์ (ลายมือ × ไพ่ทาโรต์)", boxX + 40, curY + 52);
+
+    ctx.fillStyle = "#F5F0FA";
+    ctx.font = `400 29px ${FONT_SANS}`;
+    drawMultilineText(ctx, palmWrapped, boxX + 40, curY + 102, 44, "left");
+    drawMultilineText(
+      ctx,
+      tarotWrapped,
+      boxX + 40,
+      curY + 102 + palmWrapped.length * 44 + 8,
+      44,
+      "left"
+    );
+    curY += crossH + 26;
+
+    // 3. Life Themes Box
+    const themes =
+      data.topThemes.length > 0
+        ? data.topThemes.slice(0, 3)
+        : ["ตั้งใจสร้างความมั่นคงและดูแลคนสำคัญในชีวิต"];
+    const themeLines: string[] = [];
+    ctx.font = `400 29px ${FONT_SANS}`;
+    for (const theme of themes) {
+      const wrapped = wrapThaiText(ctx, `• ${theme}`, boxW - 80, 2);
+      themeLines.push(...wrapped);
+    }
+    const clampedThemes = themeLines.slice(0, 6);
+    const themesH = 96 + Math.max(1, clampedThemes.length) * 44 + 24;
+
+    drawRoundedRectPath(ctx, boxX, curY, boxW, themesH, 26);
+    ctx.fillStyle = "#140E20";
+    ctx.fill();
+    ctx.strokeStyle = "#433263";
+    ctx.stroke();
+
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#D4AF6A";
+    ctx.font = `600 27px ${FONT_SANS}`;
+    ctx.fillText("เรื่องราวและบทชีวิตที่คุณกำลังโฟกัส", boxX + 40, curY + 52);
+    ctx.fillStyle = "#D9CFE8";
+    ctx.font = `400 29px ${FONT_SANS}`;
+    drawMultilineText(ctx, clampedThemes, boxX + 40, curY + 102, 44, "left");
+    curY += themesH + 26;
+
+    // 4. Blessing Box (bounded safely above footerY=1664)
+    const availBlessingH = Math.max(160, 1626 - curY);
+    ctx.font = `400 31px ${FONT_SANS}`;
+    const maxBlessLines = Math.max(2, Math.min(5, Math.floor((availBlessingH - 110) / 46)));
+    const blessLines = wrapThaiText(ctx, data.blessingText, boxW - 80, maxBlessLines);
+    const blessH = Math.min(availBlessingH, 96 + Math.max(1, blessLines.length) * 46 + 26);
+
+    drawRoundedRectPath(ctx, boxX, curY, boxW, blessH, 26);
+    ctx.fillStyle = "#132B24";
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = "rgba(110, 194, 156, 0.45)";
+    ctx.stroke();
+
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#6EC29C";
+    ctx.font = `600 27px ${FONT_SANS}`;
+    ctx.fillText("คำอวยพรและแรงบันดาลใจจาก Mootiverse", boxX + 40, curY + 52);
+    ctx.fillStyle = "#F5F0FA";
+    ctx.font = `400 31px ${FONT_SANS}`;
+    drawMultilineText(ctx, blessLines, boxX + 40, curY + 102, 46, "left");
+  } else if (data.kind === "daily") {
     const isRev = data.orientation === "reversed";
     const cardW = 300;
     const cardH = 465;

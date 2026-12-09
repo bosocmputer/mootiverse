@@ -6,6 +6,7 @@ import {
   buildMemoryOpeningHook,
   type ChatLogRow,
   ensureUser,
+  formatCrossDisciplineContext,
   formatUserMemoryForPrompt,
   getFortuneTellerPrompts,
   getRecentChatLogs,
@@ -485,14 +486,15 @@ export async function startAuthenticatedVoiceSession(
 
   await closeDanglingActiveSessionsForUser(lineUserId);
 
-  const [settings, dailySessions, globalSessions, persona, recentChats, recentSessions] =
+  const [settings, dailySessions, globalSessions, persona, recentChats, recentSessions, lastReadings] =
     await Promise.all([
       getAppSettings(),
       getDailySessionCount(lineUserId),
       getGlobalDailySessionCount(),
       getFortuneTellerPrompts(tellerId),
       getRecentChatLogs(lineUserId, 12),
-      getRecentSessionSummaries(lineUserId, 2)
+      getRecentSessionSummaries(lineUserId, 2),
+      getLatestReadingsByDiscipline(lineUserId).catch(() => null)
     ]);
   if (dailySessions >= settings.daily_session_limit) {
     throw new SessionQuotaError(
@@ -549,6 +551,21 @@ export async function startAuthenticatedVoiceSession(
     }
 
     systemInstruction += `\n\n[คำสั่งทักทายเฉพาะสายนี้]\n${buildPersonalizedGreetingDirective(user, selfName, false, enablePalmTool)}`;
+
+    const userMemState = normalizeMemoryState(
+      user.memory_state,
+      user.profile_summary
+    );
+    const crossContext = formatCrossDisciplineContext({
+      currentDiscipline: discipline,
+      lastReadings,
+      openPredictions: userMemState.openPredictions,
+      memoryOptOut: Boolean(user.memory_opt_out),
+      maxChars: 420
+    });
+    if (crossContext) {
+      systemInstruction += `\n\n[ความเชื่อมโยงข้ามศาสตร์ (อ้างอิงเฉพาะเมื่อสอดคล้องกับคำถาม)]\n${crossContext}`;
+    }
 
     if (params.topic && params.topic.trim().length > 0) {
       systemInstruction += `\n\n[หัวข้อที่ผู้ใช้กดเข้ามาจากแชท LINE]\n"${params.topic.trim()}" — ทักทายและถามต่อยอดจากหัวข้อนี้ได้เลย`;

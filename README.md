@@ -206,7 +206,7 @@ flowchart TD
   - สร้างดวงรายวันพร้อม "สิ่งที่ควรระวัง" (`daily_caution` ใน Migration `011`) และคำแนะนำเฉพาะบุคคล
   - รองรับระบบ **Opt-Out** หยุดส่งอัตโนมัติหากผู้ใช้ไม่ตอบสนองติดต่อกัน 5 วัน
 - **9:16 Share Card Generator (`share-card-canvas.ts`):**
-  - เรนเดอร์การ์ดความละเอียด `1080×1920` บน HTML5 Canvas ฝั่ง Client สำหรับสรุปผล **ดวงรายวัน**, **ไพ่ทาโรต์**, และ **วิเคราะห์ลายมือ** พร้อมปุ่มแชร์/บันทึกลงคลังภาพทันที
+  - เรนเดอร์การ์ดความละเอียด `1080×1920` บน HTML5 Canvas ฝั่ง Client สำหรับสรุปผล **ดวงรายวัน**, **ไพ่ทาโรต์**, **วิเคราะห์ลายมือ**, และ **เส้นทางดวงชะตา (`My Destiny Journey`)** พร้อมปุ่มแชร์/บันทึกลงคลังภาพทันที
 
 ---
 
@@ -221,14 +221,14 @@ flowchart TD
     end
 
     subgraph Store["2. Cognitive JSONB Store (PostgreSQL users.memory_state)"]
-        DB["coreProfile (<=6) · activeTopics (<=5)<br/>lifeChapters (<=5) · keyPeople (<=5)<br/>upcomingEvents (<=3) · stylePreferences"]
-        CP["Memory Compactor (ทุก 30 นาที)<br/>รวมข้อมูลซ้ำ · ย้ายเรื่องจบเข้า lifeChapters<br/>ตัดคำทำนายหลุด (Prediction ≠ Fact)"]
+        DB["coreProfile (<=6) · activeTopics (<=5)<br/>lifeChapters (<=5) · keyPeople (<=5)<br/>upcomingEvents (<=3) · openPredictions (<=3)"]
+        CP["Memory Compactor (ทุก 30 นาที)<br/>รวมข้อมูลซ้ำ · ย้ายเรื่องจบเข้า lifeChapters<br/>คง openPredictions แยกขาด (Prediction ≠ Fact)"]
         DB <--> CP
     end
 
-    subgraph Activate["3. Wow Activation & PDPA Control Plane"]
-        HK["Zero-Latency Opening Hook (0ms)<br/>Pre-compute ตอนเปิดสาย / แชท LINE"]
-        UI["Memory Moment Strip + HistoryPanel<br/>บอกที่มา (Provenance) · กด 'คลี่คลายแล้ว' 1 แตะ<br/>ลบรายข้อ / ปิด memory_opt_out ได้ทันที"]
+    subgraph Activate["3. Wow Activation, Cross-Discipline & PDPA Control Plane"]
+        HK["Zero-Latency Opening Hook + Cross-Discipline Thread<br/>เชื่อมโยงลายมือ ↔ ไพ่ทาโรต์ ↔ ดวงรายวัน (<=420 chars)"]
+        UI["Memory Moment Strip + My Destiny Journey UI<br/>บอกที่มา · กด 'คลี่คลายแล้ว' / เช็ก 'ตรงจริง' · การ์ดแชร์ 9:16"]
         ND["Proactive Pre/Post-Event LINE Nudge<br/>ทักก่อนวันสำคัญ -1d/0d พร้อมสีมงคล<br/>+ ถามผลหลังวันสำคัญ +2d"]
     end
 
@@ -245,7 +245,10 @@ flowchart TD
   - `lifeChapters` *(สูงสุด 5 บท)*: บันทึกบทชีวิตช่วงเดือนที่จบ/คลี่คลายแล้ว
   - `keyPeople` *(สูงสุด 5 คน)*: คนสำคัญที่ลูกดวงเอ่ยถึง (`name`, `relation`, `note`, `updatedAt`) ทำให้เรียกชื่อต่อได้ทันทีโดยไม่ต้องอธิบายซ้ำ
   - `upcomingEvents` *(สูงสุด 3 นัด)*: วันนัด/เหตุการณ์สำคัญที่มีวันที่จริง (`title`, `eventDate`, `remindedAt`, `checkedInAt`)
+  - `openPredictions` *(สูงสุด 3 ข้อ)* + `predictionStats`: สมุดบันทึกคำทำนายที่มีกรอบเวลา แยกขาดจาก Fact ชีวิตจริง เพื่อให้ผู้ใช้กดตรวจผล (`ตรงจริง` / `ใกล้เคียง` / `ยังไม่เกิด` ผ่าน `POST /api/sessions/memory/verify-prediction`) แล้วเก็บสถิติความแม่นส่วนตัวพร้อมย้ายคำทำนายที่เกิดจริงเข้า `lifeChapters`
   - `stylePreferences`: โทนเสียงและความละเอียดที่เรียนรู้จาก Feedback (`memory-learning.ts`) หรือให้ผู้ใช้เลือกเอง
+- **Cross-Discipline Destiny Thread (`formatCrossDisciplineContext`):** ผสานจุดเด่นจากผลลายมือล่าสุด ↔ ผลไพ่ทาโรต์ล่าสุด ↔ คำทำนายที่รอตรวจผล ภายใต้เพดาน `<= 420 chars` เข้าไปในทั้งห้องไพ่ทาโรต์, สแกนลายมือ, และคุยสดทางเสียง โดยยังคงกฎให้คำถามรอบปัจจุบันมีความสำคัญสูงสุดเสมอ
+- **My Destiny Journey & 9:16 Journey Share Card (`HistoryPanel.tsx` & `share-card-canvas.ts`):** แสดงการ์ดตัวตนดวงชะตา, สถิติดูดวงสะสม & ความแม่นย้อนหลัง, Timeline เส้นทางชีวิต, และปุ่มสร้างการ์ด `1080×1920` (9:16) สำหรับแชร์ลง Story ได้ทันที
 - **Zero-Latency Opening Hook (`buildMemoryOpeningHook`):** คำนวณ 1 ประเด็นที่สำคัญและสดที่สุดตั้งแต่ออก Ephemeral Token (`sessions.ts`) และ Chat Prompt (`ai-chat.ts`) โดยเรียงลำดับความสำคัญ: `upcomingEvents` (`-2d` ถึง `+3d`) ➔ `activeTopics` ล่าสุด ➔ `keyPeople` ภายใต้ Prompt Budget ที่เข้มงวด (`<= 1,050–1,300 chars`) เพื่อไม่เพิ่ม Latency ในสายเสียง
 - **Anti-Creepy Provenance & User Control Plane (`HistoryPanel.tsx` & `App.tsx`):**
   - แสดง **Memory Moment Strip** 1 บรรทัดในห้องดูดวงพร้อมที่มา (เช่น *"อัปเดต 8 ธ.ค."*) เพื่อความโปร่งใส ไม่ให้ความรู้สึกล้ำเส้น
@@ -327,7 +330,7 @@ MuteLive/
 | **Tarot & Text** | `GET /api/tellers`<br/>`POST /api/sessions/start`<br/>`POST /api/sessions/:id/cards`<br/>`POST /api/sessions/:id/text/start`<br/>`POST /api/sessions/:id/text/followup` | รายชื่อหมอดู, เริ่ม Session, บันทึกไพ่ที่เปิด, และถาม-ตอบไพ่ทาโรต์แบบพิมพ์ข้อความ |
 | **Palmistry** | `POST /api/sessions/palm/analyze`<br/>`POST /api/sessions/:id/palm/analyze`<br/>`POST /api/sessions/:id/palm/followup`<br/>`PUT /api/sessions/:id/palm-image`<br/>`GET /api/palm-images/:filename`<br/>`DELETE /api/sessions/:id/palm/image` | วิเคราะห์ลายมือ (Standalone หรือระหว่างโทร), ถามต่อจากผลลายมือ, ซิงก์ภาพเส้นที่วาดแล้ว, ดึง/ลบรูปฝ่ามือ |
 | **Session Lifecycle & STT** | `POST /api/sessions/:id/checkpoint`<br/>`POST /api/sessions/:id/transcribe`<br/>`POST /api/sessions/:id/feedback`<br/>`POST /api/sessions/:id/end`<br/>`POST /api/sessions/:id/send-summary` | เซฟ Transcript ชั่วคราว, ถอดเสียง WAV ภาษาไทย, ส่ง Feedback, ปิด Session และบังคับส่งสรุปเข้า LINE |
-| **Memory (PDPA & V2)** | `GET /api/sessions/memory`<br/>`POST /api/sessions/memory/resolve-topic`<br/>`DELETE /api/sessions/memory`<br/>`DELETE /api/sessions/memory/item`<br/>`PATCH /api/sessions/memory/preferences` | ดูความจำทั้งหมด, ปิดเรื่องที่คลี่คลายแล้วเข้า `lifeChapters`, ล้างความจำทั้งหมด, ลบรายข้อ (`coreProfile`/`activeTopics`/`lifeChapters`/`keyPeople`/`upcomingEvents`), ตั้งค่าโทน/Opt-out |
+| **Memory (PDPA & V2)** | `GET /api/sessions/memory`<br/>`POST /api/sessions/memory/resolve-topic`<br/>`POST /api/sessions/memory/verify-prediction`<br/>`DELETE /api/sessions/memory`<br/>`DELETE /api/sessions/memory/item`<br/>`PATCH /api/sessions/memory/preferences` | ดูความจำทั้งหมด, ปิดเรื่องที่คลี่คลายแล้วเข้า `lifeChapters`, ยืนยันผลคำทำนาย (`hit`/`partial`/`missed`), ล้างความจำทั้งหมด, ลบรายข้อทุกหมวดรวม `openPredictions`, ตั้งค่าโทน/Opt-out |
 | **Admin** | `GET /api/admin/overview`<br/>`PATCH /api/admin/settings`<br/>`PATCH /api/admin/users/:lineUserId/beta`<br/>`POST /api/admin/users/:lineUserId/reset-quota`<br/>`POST /api/admin/palm-images/cleanup`<br/>`POST /api/admin/memory/compact` | จัดการระบบ, อนุมัติผู้ใช้ Beta, รีเซ็ตโควตา, สั่งทำความสะอาดรูปและบีบอัดความจำ |
 
 ---

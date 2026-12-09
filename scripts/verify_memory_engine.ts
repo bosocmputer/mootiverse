@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import {
   applyMemoryDeltaToState,
+  applyPredictionVerdictToState,
   buildMemoryMomentSummary,
   buildMemoryOpeningHook,
+  formatCrossDisciplineContext,
   formatUserMemoryForPrompt,
   getBangkokDateIso,
   normalizeMemoryState,
@@ -347,6 +349,124 @@ function main(): void {
     null
   );
   console.log("[verify:memory] 9. Proactive upcoming event nudge classifier: PASS");
+
+  // 10. openPredictions cap (max 3), isolation from coreProfile/activeTopics & forget_requests
+  let predState = normalizeMemoryState(v2Normalized, null, refToday);
+  const predPayloads = [
+    { discipline: "tarot", summary: "ได้งานใหม่สายเทคโนโลยี", target_window: "ม.ค. 70" },
+    { discipline: "palmistry", summary: "เส้นวาสนารุ่งเรื่องเงินเดือนเพิ่ม", target_window: "ไตรมาส 1" },
+    { discipline: "tarot", summary: "เดินทางไกลต่างประเทศราบรื่น", target_window: "ต้นปี" },
+    { discipline: "tarot", summary: "เพื่อนเก่าติดต่อคืนดี", target_window: "เดือนนี้" }
+  ];
+  for (const pred of predPayloads) {
+    predState = applyMemoryDeltaToState(
+      predState,
+      { has_updates: true, new_prediction: pred },
+      refToday
+    );
+  }
+  assert.equal(predState.openPredictions.length, 3, "openPredictions must cap at 3");
+  assert.equal(
+    predState.openPredictions[0]?.summary,
+    "เพื่อนเก่าติดต่อคืนดี",
+    "Newest prediction sorted first"
+  );
+  assert.ok(
+    !Object.values(predState.coreProfile).some((v) => v.includes("เพื่อนเก่า")),
+    "Predictions must never leak into coreProfile"
+  );
+  assert.ok(
+    !predState.activeTopics.some((t) => t.summary.includes("เพื่อนเก่า")),
+    "Predictions must never leak into activeTopics"
+  );
+
+  const afterForgetPred = applyMemoryDeltaToState(
+    predState,
+    { has_updates: true, forget_requests: ["เพื่อนเก่า"] },
+    refToday
+  );
+  assert.ok(
+    !afterForgetPred.openPredictions.some((p) => p.summary.includes("เพื่อนเก่า")),
+    "forget_requests must remove matching openPredictions"
+  );
+  console.log("[verify:memory] 10. openPredictions cap, isolation & forget_requests: PASS");
+
+  // 11. formatCrossDisciplineContext across Tarot <-> Palmistry & opt-out
+  const crossForTarot = formatCrossDisciplineContext({
+    currentDiscipline: "tarot",
+    lastReadings: {
+      palmistry: {
+        headline: "มือขวาเส้นวาสนาพุ่งตรงเด่นด้านงาน",
+        caution: "ระวังความใจร้อนเวลาตัดสินใจ",
+        daysAgo: 3,
+        handSide: "right"
+      },
+      tarot: { headline: "The Chariot เดินหน้าลุยงาน", daysAgo: 1 }
+    },
+    openPredictions: predState.openPredictions,
+    memoryOptOut: false
+  });
+  assert.ok(
+    crossForTarot.includes("มือขวาเส้นวาสนาพุ่งตรงเด่นด้านงาน"),
+    "Tarot reading must receive recent palmistry context"
+  );
+  assert.ok(
+    crossForTarot.includes("คำทำนายเดิมที่รอเช็กผล"),
+    "Cross context must clearly isolate predictions from facts"
+  );
+  assert.ok(
+    crossForTarot.length <= 420,
+    `Cross context must obey <= 420 chars, got ${crossForTarot.length}`
+  );
+
+  const crossForPalm = formatCrossDisciplineContext({
+    currentDiscipline: "palmistry",
+    lastReadings: {
+      tarot: { headline: "The Chariot เดินหน้าลุยงาน", daysAgo: 2 },
+      palmistry: { headline: "ซ้ำตัวเอง", daysAgo: 0, handSide: "right" }
+    },
+    openPredictions: [],
+    memoryOptOut: false
+  });
+  assert.ok(
+    crossForPalm.includes("The Chariot เดินหน้าลุยงาน"),
+    "Palmistry reading must receive recent tarot context"
+  );
+
+  assert.equal(
+    formatCrossDisciplineContext({
+      currentDiscipline: "tarot",
+      lastReadings: { palmistry: { headline: "Secret", daysAgo: 1 } },
+      openPredictions: predState.openPredictions,
+      memoryOptOut: true
+    }),
+    "",
+    "Opt-out must return empty cross-discipline context"
+  );
+  console.log("[verify:memory] 11. Cross-Discipline context & opt-out: PASS");
+
+  // 12. applyPredictionVerdictToState: hit archives to lifeChapters & updates predictionStats
+  const targetPredId = afterForgetPred.openPredictions[0]!.id;
+  const targetPredSummary = afterForgetPred.openPredictions[0]!.summary;
+  const afterHit = applyPredictionVerdictToState(
+    afterForgetPred,
+    targetPredId,
+    "hit",
+    refToday
+  );
+  assert.ok(
+    !afterHit.openPredictions.some((p) => p.id === targetPredId),
+    "Verified prediction must leave openPredictions"
+  );
+  assert.equal(afterHit.predictionStats?.totalChecked, 1);
+  assert.equal(afterHit.predictionStats?.hits, 1);
+  assert.ok(
+    afterHit.lifeChapters.some(
+      (c) => c.summary.includes("คำทำนายที่เกิดขึ้นจริง") && c.summary.includes(targetPredSummary.slice(0, 12))
+    ),
+    "Hit verdict must archive into lifeChapters"
+  );
+  console.log("[verify:memory] 12. Prediction check-in verdict & stats: PASS");
 
   console.log("MEMORY_ENGINE_TESTS_PASSED");
 }

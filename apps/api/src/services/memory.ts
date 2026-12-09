@@ -35,6 +35,23 @@ export interface UpcomingEventItem {
   checkedInAt?: string | null;
 }
 
+export interface OpenPredictionItem {
+  id: string;
+  date: string;
+  discipline: string;
+  summary: string;
+  targetWindow?: string;
+  status: "open" | "hit" | "partial" | "missed";
+  checkedAt?: string | null;
+}
+
+export interface PredictionStats {
+  totalChecked: number;
+  hits: number;
+  partials: number;
+  misses: number;
+}
+
 export interface UserStylePreferences {
   tone?: StyleTone;
   detailLevel?: StyleDetailLevel;
@@ -51,6 +68,8 @@ export interface UserMemoryState {
   lifeChapters: LifeChapterItem[];
   keyPeople: KeyPersonItem[];
   upcomingEvents: UpcomingEventItem[];
+  openPredictions: OpenPredictionItem[];
+  predictionStats?: PredictionStats;
   stylePreferences: UserStylePreferences;
 }
 
@@ -232,6 +251,19 @@ function buildEventId(eventDate: string, title: string): string {
   return `${eventDate}:${asciiSlug || "event"}`;
 }
 
+function buildPredictionId(date: string, discipline: string, summary: string): string {
+  const slug = summary
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, "-")
+    .replace(/[^a-z0-9ก-๙_-]/giu, "")
+    .slice(0, 20);
+  const discSlug = discipline.trim().toLowerCase().replace(/[^a-z0-9_]/g, "").slice(0, 12) || "tarot";
+  return `${date}:${discSlug}:${slug || "pred"}`;
+}
+
+const MAX_OPEN_PREDICTION_AGE_DAYS = 90;
+
 function canonicalMemoryKey(rawKey: string): string {
   const cleaned = rawKey.trim().toLowerCase();
   return KEY_ALIASES[cleaned] ?? cleaned;
@@ -303,6 +335,12 @@ function hasAnyStructuredEntries(raw: Record<string, unknown>): boolean {
   if (Array.isArray(raw.upcomingEvents) && raw.upcomingEvents.length > 0) {
     return true;
   }
+  if (Array.isArray(raw.openPredictions) && raw.openPredictions.length > 0) {
+    return true;
+  }
+  if (isPlainObject(raw.predictionStats)) {
+    return true;
+  }
   if (
     isPlainObject(raw.stylePreferences) &&
     Object.keys(raw.stylePreferences).length > 0
@@ -332,6 +370,8 @@ export function normalizeMemoryState(
   const lifeChapters: LifeChapterItem[] = [];
   const peopleMap = new Map<string, KeyPersonItem>();
   const eventMap = new Map<string, UpcomingEventItem>();
+  const predictionMap = new Map<string, OpenPredictionItem>();
+  let predictionStats: PredictionStats | undefined;
   let stylePreferences: UserStylePreferences = {};
 
   if (shouldHydrateFromLegacy && isPlainObject(legacyProfileSummary)) {
@@ -489,6 +529,62 @@ export function normalizeMemoryState(
       }
     }
 
+    if (Array.isArray(rawObj.openPredictions)) {
+      for (const item of rawObj.openPredictions) {
+        if (!isPlainObject(item)) continue;
+        if (item.status && item.status !== "open") continue;
+        if (typeof item.summary !== "string") continue;
+        const summary = item.summary.trim().slice(0, 120);
+        if (!summary) continue;
+        const discipline =
+          typeof item.discipline === "string" && item.discipline.trim().length > 0
+            ? item.discipline.trim().toLowerCase().slice(0, 24)
+            : "tarot";
+        const date = normalizeDateIso(item.date, todayBangkok);
+        const dateMs = parseIsoDateUtcMs(date);
+        if (dateMs === null) continue;
+        if ((todayMs - dateMs) / MS_PER_DAY > MAX_OPEN_PREDICTION_AGE_DAYS) {
+          continue;
+        }
+        const id =
+          typeof item.id === "string" && item.id.trim().length > 0
+            ? item.id.trim().slice(0, 64)
+            : buildPredictionId(date, discipline, summary);
+        const targetWindow =
+          typeof item.targetWindow === "string" && item.targetWindow.trim().length > 0
+            ? item.targetWindow.trim().slice(0, 40)
+            : undefined;
+        predictionMap.set(id, {
+          id,
+          date,
+          discipline,
+          summary,
+          ...(targetWindow ? { targetWindow } : {}),
+          status: "open",
+          checkedAt: null
+        });
+      }
+    }
+
+    if (isPlainObject(rawObj.predictionStats)) {
+      const toInt = (val: unknown) =>
+        typeof val === "number" && Number.isFinite(val) && val > 0
+          ? Math.floor(val)
+          : 0;
+      const totalChecked = toInt(rawObj.predictionStats.totalChecked);
+      const hits = toInt(rawObj.predictionStats.hits);
+      const partials = toInt(rawObj.predictionStats.partials);
+      const misses = toInt(rawObj.predictionStats.misses);
+      if (totalChecked > 0 || hits > 0 || partials > 0 || misses > 0) {
+        predictionStats = {
+          totalChecked: Math.max(totalChecked, hits + partials + misses),
+          hits,
+          partials,
+          misses
+        };
+      }
+    }
+
     stylePreferences = normalizeStylePreferences(rawObj.stylePreferences);
   }
 
@@ -504,12 +600,18 @@ export function normalizeMemoryState(
     .sort((a, b) => a.eventDate.localeCompare(b.eventDate))
     .slice(0, 3);
 
+  const openPredictions = Array.from(predictionMap.values())
+    .sort((a, b) => b.date.localeCompare(a.date))
+    .slice(0, 3);
+
   return {
     coreProfile,
     activeTopics,
     lifeChapters,
     keyPeople,
     upcomingEvents,
+    openPredictions,
+    ...(predictionStats ? { predictionStats } : {}),
     stylePreferences
   };
 }
@@ -888,6 +990,57 @@ export function buildMemoryMomentSummary(
   return null;
 }
 
+export function formatCrossDisciplineContext(params: {
+  currentDiscipline: string;
+  lastReadings?: {
+    palmistry?: {
+      headline: string;
+      caution?: string | null;
+      daysAgo: number;
+      handSide?: string | null;
+    } | null;
+    tarot?: {
+      headline: string;
+      daysAgo: number;
+    } | null;
+  } | null;
+  openPredictions?: OpenPredictionItem[];
+  memoryOptOut?: boolean;
+  maxChars?: number;
+}): string {
+  if (params.memoryOptOut === true) return "";
+  const maxChars = Math.max(80, params.maxChars ?? 420);
+  const current = params.currentDiscipline.trim().toLowerCase() || "tarot";
+  const lines: string[] = [];
+
+  if (current === "tarot" && params.lastReadings?.palmistry && params.lastReadings.palmistry.daysAgo <= 45) {
+    const palm = params.lastReadings.palmistry;
+    const handLabel = palm.handSide === "left" ? "มือซ้าย" : "มือขวา";
+    const when = palm.daysAgo === 0 ? "วันนี้" : `${palm.daysAgo} วันก่อน`;
+    const cautionPart = palm.caution ? ` (จุดระวัง: ${palm.caution.slice(0, 60)})` : "";
+    lines.push(`- ผลลายมือล่าสุด (${handLabel} · ${when}): ${palm.headline.slice(0, 90)}${cautionPart}`);
+  } else if (current === "palmistry" && params.lastReadings?.tarot && params.lastReadings.tarot.daysAgo <= 30) {
+    const tarot = params.lastReadings.tarot;
+    const when = tarot.daysAgo === 0 ? "วันนี้" : `${tarot.daysAgo} วันก่อน`;
+    lines.push(`- ผลไพ่ทาโรต์ล่าสุด (${when}): ${tarot.headline.slice(0, 100)}`);
+  }
+
+  const preds = Array.isArray(params.openPredictions) ? params.openPredictions.slice(0, 2) : [];
+  if (preds.length > 0) {
+    lines.push("[คำทำนายเดิมที่รอเช็กผล — ไม่ใช่ข้อเท็จจริง]");
+    for (const p of preds) {
+      const discTh = p.discipline === "palmistry" ? "ลายมือ" : "ไพ่ทาโรต์";
+      const winPart = p.targetWindow ? ` (${p.targetWindow})` : "";
+      lines.push(`- ${discTh} ${formatShortThaiDate(p.date)}: ${p.summary.slice(0, 90)}${winPart}`);
+    }
+  }
+
+  if (lines.length === 0) return "";
+  const header = "เชื่อมโยงเฉพาะเมื่อสอดคล้องกับคำถามรอบนี้เท่านั้น ห้ามลอกคำทำนายเก่า";
+  const body = [header, ...lines].join("\n");
+  return body.length <= maxChars ? body : `${body.slice(0, maxChars - 1).trimEnd()}…`;
+}
+
 export async function ensureUser(lineUserId: string): Promise<UserRecord> {
   const pool = getPool();
   const settings = await getAppSettings();
@@ -1000,6 +1153,12 @@ export interface ExtractedUpcomingEventInput {
   note?: string;
 }
 
+export interface ExtractedPredictionInput {
+  discipline?: string;
+  summary: string;
+  target_window?: string;
+}
+
 export interface ExtractedMemory {
   has_updates?: boolean;
   nickname?: string | null;
@@ -1009,6 +1168,7 @@ export interface ExtractedMemory {
   upcoming_events?: ExtractedUpcomingEventInput[];
   resolved_topics?: string[];
   forget_requests?: string[];
+  new_prediction?: ExtractedPredictionInput | null;
 }
 
 export async function updateUserProfile(
@@ -1058,6 +1218,10 @@ export function applyMemoryDeltaToState(
     lifeChapters: [...currentState.lifeChapters],
     keyPeople: [...currentState.keyPeople],
     upcomingEvents: [...currentState.upcomingEvents],
+    openPredictions: [...(currentState.openPredictions ?? [])],
+    ...(currentState.predictionStats
+      ? { predictionStats: { ...currentState.predictionStats } }
+      : {}),
     stylePreferences: { ...currentState.stylePreferences }
   };
 
@@ -1224,6 +1388,87 @@ export function applyMemoryDeltaToState(
       next.lifeChapters = next.lifeChapters.filter(
         (c) => !c.summary.toLowerCase().includes(needle)
       );
+
+      next.openPredictions = next.openPredictions.filter(
+        (p) =>
+          p.id.toLowerCase() !== needle &&
+          !p.summary.toLowerCase().includes(needle)
+      );
+    }
+  }
+
+  if (
+    parsed.new_prediction &&
+    typeof parsed.new_prediction.summary === "string" &&
+    parsed.new_prediction.summary.trim().length > 0
+  ) {
+    const summary = parsed.new_prediction.summary.trim().slice(0, 120);
+    const discipline =
+      typeof parsed.new_prediction.discipline === "string" &&
+      parsed.new_prediction.discipline.trim().length > 0
+        ? parsed.new_prediction.discipline.trim().toLowerCase().slice(0, 24)
+        : "tarot";
+    const targetWindow =
+      typeof parsed.new_prediction.target_window === "string" &&
+      parsed.new_prediction.target_window.trim().length > 0
+        ? parsed.new_prediction.target_window.trim().slice(0, 40)
+        : undefined;
+    const id = buildPredictionId(todayBangkok, discipline, summary);
+    next.openPredictions = next.openPredictions.filter((p) => p.id !== id);
+    next.openPredictions.unshift({
+      id,
+      date: todayBangkok,
+      discipline,
+      summary,
+      ...(targetWindow ? { targetWindow } : {}),
+      status: "open",
+      checkedAt: null
+    });
+  }
+
+  return normalizeMemoryState(next, undefined, todayBangkok);
+}
+
+export function applyPredictionVerdictToState(
+  currentState: UserMemoryState,
+  predictionId: string,
+  verdict: "hit" | "partial" | "missed",
+  todayBangkok = getBangkokDateIso(),
+  note?: string
+): UserMemoryState {
+  const targetId = predictionId.trim();
+  const next: UserMemoryState = {
+    ...currentState,
+    lifeChapters: [...currentState.lifeChapters],
+    openPredictions: [...(currentState.openPredictions ?? [])]
+  };
+  const match = next.openPredictions.find((p) => p.id === targetId);
+  if (!match) {
+    return normalizeMemoryState(next, undefined, todayBangkok);
+  }
+
+  next.openPredictions = next.openPredictions.filter((p) => p.id !== targetId);
+  const prevStats = currentState.predictionStats ?? {
+    totalChecked: 0,
+    hits: 0,
+    partials: 0,
+    misses: 0
+  };
+  next.predictionStats = {
+    totalChecked: prevStats.totalChecked + 1,
+    hits: prevStats.hits + (verdict === "hit" ? 1 : 0),
+    partials: prevStats.partials + (verdict === "partial" ? 1 : 0),
+    misses: prevStats.misses + (verdict === "missed" ? 1 : 0)
+  };
+
+  if (verdict === "hit" || verdict === "partial") {
+    const prefix =
+      verdict === "hit" ? "คำทำนายที่เกิดขึ้นจริง" : "คำทำนายที่ใกล้เคียง";
+    const cleanNote = note?.trim() ? ` (${note.trim()})` : "";
+    const chapterSummary = `${prefix}: ${match.summary}${cleanNote}`.slice(0, 120);
+    const period = formatThaiChapterPeriod(todayBangkok);
+    if (!next.lifeChapters.some((c) => c.summary === chapterSummary)) {
+      next.lifeChapters.unshift({ period, summary: chapterSummary });
     }
   }
 
@@ -1255,6 +1500,12 @@ export async function mergeUserMemory(
     Array.isArray(parsed.resolved_topics) && parsed.resolved_topics.length > 0;
   const hasForgetUpdates =
     Array.isArray(parsed.forget_requests) && parsed.forget_requests.length > 0;
+  const hasPredictionUpdate =
+    Boolean(
+      parsed.new_prediction &&
+        typeof parsed.new_prediction.summary === "string" &&
+        parsed.new_prediction.summary.trim().length > 0
+    );
 
   if (
     !nickname &&
@@ -1263,7 +1514,8 @@ export async function mergeUserMemory(
     !hasPeopleUpdates &&
     !hasEventUpdates &&
     !hasResolvedUpdates &&
-    !hasForgetUpdates
+    !hasForgetUpdates &&
+    !hasPredictionUpdate
   ) {
     return false;
   }
@@ -1440,7 +1692,8 @@ export async function deleteUserMemoryItem(
     | "lifeChapters"
     | "stylePreferences"
     | "keyPeople"
-    | "upcomingEvents",
+    | "upcomingEvents"
+    | "openPredictions",
   identifier: string
 ): Promise<UserMemoryState> {
   const pool = getPool();
@@ -1484,6 +1737,10 @@ export async function deleteUserMemoryItem(
     state.upcomingEvents = state.upcomingEvents.filter(
       (ev) => ev.id !== target && ev.title !== target
     );
+  } else if (section === "openPredictions") {
+    state.openPredictions = state.openPredictions.filter(
+      (p) => p.id !== target && p.summary !== target
+    );
   } else if (section === "stylePreferences") {
     if (target === "all" || target === "*") {
       state.stylePreferences = {};
@@ -1499,6 +1756,57 @@ export async function deleteUserMemoryItem(
   }
 
   const nextState = normalizeMemoryState(state);
+  const flatSummary = buildLegacyFlatSummary(nextState);
+
+  await pool.query(
+    `update public.users
+     set
+       memory_state = $2::jsonb,
+       profile_summary = $3::jsonb,
+       memory_version = coalesce(memory_version, 0) + 1,
+       updated_at = now()
+     where line_user_id = $1`,
+    [lineUserId, JSON.stringify(nextState), JSON.stringify(flatSummary)]
+  );
+
+  return nextState;
+}
+
+export async function verifyOpenPrediction(
+  lineUserId: string,
+  predictionId: string,
+  verdict: "hit" | "partial" | "missed",
+  note?: string
+): Promise<UserMemoryState> {
+  const pool = getPool();
+  const res = await pool.query<{
+    memory_state: unknown;
+    profile_summary: Record<string, unknown> | null;
+  }>(
+    `select memory_state, profile_summary
+     from public.users
+     where line_user_id = $1`,
+    [lineUserId]
+  );
+
+  const row = res.rows[0];
+  if (!row) {
+    throw new Error(`User ${lineUserId} not found`);
+  }
+
+  const todayBangkok = getBangkokDateIso();
+  const state = normalizeMemoryState(
+    row.memory_state,
+    row.profile_summary,
+    todayBangkok
+  );
+  const nextState = applyPredictionVerdictToState(
+    state,
+    predictionId,
+    verdict,
+    todayBangkok,
+    note
+  );
   const flatSummary = buildLegacyFlatSummary(nextState);
 
   await pool.query(

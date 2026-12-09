@@ -59,6 +59,8 @@ interface AdminUserMemoryState {
   lifeChapters: Array<{ period: string; summary: string }>;
   keyPeople?: Array<{ name: string; relation: string; note: string; updatedAt: string }>;
   upcomingEvents?: Array<{ id: string; title: string; eventDate: string; note?: string }>;
+  openPredictions?: Array<{ id: string; date: string; discipline: string; summary: string; targetWindow?: string }>;
+  predictionStats?: { totalChecked: number; hits: number; partials: number; misses: number };
   stylePreferences: {
     tone?: "warm_gentle" | "balanced" | "direct_candid";
     detailLevel?: "concise" | "balanced" | "detailed";
@@ -2432,6 +2434,37 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
                             {p.name} ({p.relation})
                           </span>
                           {p.note ? `: ${p.note}` : ""}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                <div className="rounded-xl bg-[#0B0712] p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-[#ECD29E]">Open Predictions</span>
+                    {memoryDetail.state.predictionStats && (
+                      <span className="text-[10px] text-[#6EC29C]">
+                        ตรง/ใกล้เคียง{" "}
+                        {memoryDetail.state.predictionStats.hits +
+                          memoryDetail.state.predictionStats.partials}
+                        /{memoryDetail.state.predictionStats.totalChecked}
+                      </span>
+                    )}
+                  </div>
+                  {!memoryDetail.state.openPredictions?.length ? (
+                    <p className="mt-1 text-[#B0A2C6]">ยังไม่มีคำทำนายรอตรวจผล</p>
+                  ) : (
+                    <ul className="mt-1.5 space-y-1.5">
+                      {memoryDetail.state.openPredictions.map((pred) => (
+                        <li
+                          key={pred.id}
+                          className="rounded-lg border border-[#2E2245] bg-[#140E20] px-2.5 py-1.5 text-[#D9CFE8]"
+                        >
+                          <span className="font-semibold text-[#ECD29E]">
+                            [{pred.discipline} · {pred.date}]{" "}
+                          </span>
+                          {pred.summary}
                         </li>
                       ))}
                     </ul>

@@ -165,6 +165,8 @@ ${JSON.stringify({
         const parsed = JSON.parse(rawText) as Record<string, unknown>;
         candidateState = normalizeMemoryState({
           ...parsed,
+          openPredictions: beforeState.openPredictions,
+          predictionStats: beforeState.predictionStats,
           stylePreferences: beforeState.stylePreferences
         });
         usedAi = true;
@@ -176,6 +178,8 @@ ${JSON.stringify({
 
   const afterState = normalizeMemoryState({
     ...candidateState,
+    openPredictions: beforeState.openPredictions,
+    predictionStats: beforeState.predictionStats,
     stylePreferences: beforeState.stylePreferences
   });
   const flatSummary = buildLegacyFlatSummary(afterState);

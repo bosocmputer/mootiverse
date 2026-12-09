@@ -4,9 +4,12 @@ import { env } from "../env.js";
 import { getAppSettings } from "./admin.js";
 import {
   ensureUser,
+  formatCrossDisciplineContext,
   formatUserMemoryForPrompt,
   getFortuneTellerPrompts,
-  getRecentChatLogs
+  getRecentChatLogs,
+  mergeUserMemory,
+  normalizeMemoryState
 } from "./memory.js";
 import {
   deletePalmImageFile,
@@ -21,6 +24,7 @@ import {
   formatRecentChats,
   getDailySessionCount,
   getGlobalDailySessionCount,
+  getLatestReadingsByDiscipline,
   SessionAuthError,
   SessionQuotaError,
   SessionValidationError
@@ -872,10 +876,23 @@ async function runPalmVisionAnalysis(
     }
   }
 
-  const [persona, recentChats] = await Promise.all([
+  const [persona, recentChats, lastReadings] = await Promise.all([
     getFortuneTellerPrompts("pan").catch(() => null),
-    getRecentChatLogs(lineUserId, 8)
+    getRecentChatLogs(lineUserId, 8),
+    getLatestReadingsByDiscipline(lineUserId).catch(() => null)
   ]);
+
+  const userMemoryState = normalizeMemoryState(
+    user.memory_state,
+    user.profile_summary
+  );
+  const crossContext = formatCrossDisciplineContext({
+    currentDiscipline: "palmistry",
+    lastReadings,
+    openPredictions: userMemoryState.openPredictions,
+    memoryOptOut: Boolean(user.memory_opt_out),
+    maxChars: 420
+  });
 
   const handLabel =
     params.handSide === "right"
@@ -957,6 +974,9 @@ async function runPalmVisionAnalysis(
     focusGuidance,
     landmarkHint,
     palmKbPrompt,
+    crossContext
+      ? `\n[ความเชื่อมโยงข้ามศาสตร์ (อ้างอิงเฉพาะเมื่อสอดคล้องกับหัวข้อรอบนี้)]\n${crossContext}`
+      : "",
     "กติกาการอ่านเส้นลายมือ 6 เส้นสำคัญ (3 เส้นหลัก: life, head, heart และ 3 เส้นรอง: fate, sun, mercury):",
     "- อ่านอย่างซื่อตรงตามที่เห็นจริงในภาพ ห้ามมโนหรือวาดเส้นที่มองไม่เห็นเด็ดขาด",
     "- สำคัญมากสำหรับ 3 เส้นรอง (fate เส้นวาสนา, sun เส้นอาทิตย์ใต้นิ้วนาง, mercury เส้นพุธใต้นิ้วก้อย): ไม่ได้มีชัดในมือทุกคน! หากมองไม่เห็นร่องจริงบนฝ่ามือหรือเห็นเพียงริ้วบางๆ ไม่ชัดเจน ต้องใส่ visible: false และ points: [] เท่านั้น ห้ามแต่งพิกัดลากทับผิวเรียบเด็ดขาด (และอธิบายตามจริงว่าเป็นเรื่องปกติในหลายคน)",
@@ -1258,6 +1278,18 @@ export async function analyzePalmAndCreateSession(
     );
   }
 
+  const userRecord = await ensureUser(lineUserId).catch(() => null);
+  if (userRecord && !userRecord.memory_opt_out && analysis.headline.trim().length > 0) {
+    void mergeUserMemory(lineUserId, {
+      has_updates: true,
+      new_prediction: {
+        discipline: "palmistry",
+        summary: analysis.headline.trim(),
+        target_window: params.focusTopic?.trim() || "ช่วง 1-3 เดือนนี้"
+      }
+    }).catch(() => {});
+  }
+
   return {
     sessionId,
     analysis,
@@ -1327,6 +1359,18 @@ export async function analyzePalmForExistingVoiceSession(
 
   if (prevImageUrl && prevImageUrl !== palmImageUrl) {
     await deletePalmImageFile(prevImageUrl).catch(() => {});
+  }
+
+  const voiceUser = await ensureUser(lineUserId).catch(() => null);
+  if (voiceUser && !voiceUser.memory_opt_out && analysis.headline.trim().length > 0) {
+    void mergeUserMemory(lineUserId, {
+      has_updates: true,
+      new_prediction: {
+        discipline: "palmistry",
+        summary: analysis.headline.trim(),
+        target_window: params.focusTopic?.trim() || "ช่วง 1-3 เดือนนี้"
+      }
+    }).catch(() => {});
   }
 
   return {

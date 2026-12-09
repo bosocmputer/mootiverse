@@ -7,10 +7,13 @@ import { getBangkokDateInfo } from "./daily-horoscope.js";
 import {
   ensureUser,
   extractAndMergeChatMemory,
+  formatCrossDisciplineContext,
   formatUserMemoryForPrompt,
   getFortuneTellerPrompts,
   getRecentChatLogs,
-  incrementSessionsSinceCompaction
+  incrementSessionsSinceCompaction,
+  mergeUserMemory,
+  normalizeMemoryState
 } from "./memory.js";
 import { recordUserActivity } from "./retention.js";
 import {
@@ -19,6 +22,7 @@ import {
   formatRecentChats,
   getDailySessionCount,
   getGlobalDailySessionCount,
+  getLatestReadingsByDiscipline,
   saveDrawnCardsAndLookup,
   SessionAuthError,
   SessionConflictError,
@@ -299,10 +303,23 @@ export async function startTextTarotSession(
       params.picks
     );
 
-    const [persona, recentChats] = await Promise.all([
+    const [persona, recentChats, lastReadings] = await Promise.all([
       getFortuneTellerPrompts(tellerId),
-      getRecentChatLogs(lineUserId, 8)
+      getRecentChatLogs(lineUserId, 8),
+      getLatestReadingsByDiscipline(lineUserId).catch(() => null)
     ]);
+
+    const userMemState = normalizeMemoryState(
+      user.memory_state,
+      user.profile_summary
+    );
+    const crossContext = formatCrossDisciplineContext({
+      currentDiscipline: "tarot",
+      lastReadings,
+      openPredictions: userMemState.openPredictions,
+      memoryOptOut: Boolean(user.memory_opt_out),
+      maxChars: 420
+    });
 
     const isBroadOverviewQuestion =
       /ภาพรวม|ดวงรวม|ประจำวัน|ประจำเดือน|ประจำปี|ทุกด้าน|โดยรวม|เช็กดวง/u.test(
@@ -352,6 +369,9 @@ export async function startTextTarotSession(
         includeStyle: true
       })}`,
       `บริบทแชทล่าสุด:\n${formatRecentChats(recentChats)}`,
+      ...(crossContext
+        ? [`[ความเชื่อมโยงข้ามศาสตร์ (อ้างอิงเฉพาะเมื่อตรงคำถาม)]\n${crossContext}`]
+        : []),
       "กติกาความสดใหม่: ให้อ่านวิเคราะห์สดใหม่จากหน้าไพ่และคำถามรอบนี้เท่านั้น ห้ามลอกคำทำนายรอบก่อน",
       "",
       `คำถามของลูกดวง: "${cleanQuestion}"`,
@@ -454,6 +474,17 @@ export async function startTextTarotSession(
           err instanceof Error ? err.message : String(err)
         );
       });
+    }
+
+    if (!user.memory_opt_out && shareSummary.headline.trim().length > 0) {
+      void mergeUserMemory(lineUserId, {
+        has_updates: true,
+        new_prediction: {
+          discipline: "tarot",
+          summary: shareSummary.headline.trim(),
+          target_window: cleanQuestion.slice(0, 36)
+        }
+      }).catch(() => {});
     }
 
     return {

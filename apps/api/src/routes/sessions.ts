@@ -18,6 +18,7 @@ import {
   setUserMemoryOptOut,
   updateUserProfile,
   updateUserStylePreferences,
+  verifyOpenPrediction,
   wipeUserMemoryPdpa
 } from "../services/memory.js";
 import {
@@ -546,7 +547,8 @@ const deleteMemoryItemSchema = z.object({
     "lifeChapters",
     "stylePreferences",
     "keyPeople",
-    "upcomingEvents"
+    "upcomingEvents",
+    "openPredictions"
   ]),
   key: z.string().trim().min(1).max(64)
 });
@@ -554,6 +556,12 @@ const deleteMemoryItemSchema = z.object({
 const resolveTopicSchema = z.object({
   key: z.string().trim().min(1).max(60),
   outcomeNote: z.string().trim().max(100).optional()
+});
+
+const verifyPredictionSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  verdict: z.enum(["hit", "partial", "missed"]),
+  note: z.string().trim().max(80).optional()
 });
 
 const updateMemoryPreferencesSchema = z
@@ -648,6 +656,37 @@ sessionRoutes.post("/sessions/memory/resolve-topic", async (c) => {
       lineUserId,
       parsed.data.key,
       parsed.data.outcomeNote
+    );
+    return c.json({ ok: true, state });
+  } catch (err) {
+    return handleSessionError(
+      c as unknown as { json: (data: unknown, status?: number) => Response },
+      err
+    );
+  }
+});
+
+sessionRoutes.post("/sessions/memory/verify-prediction", async (c) => {
+  let rawBody: unknown = {};
+  try {
+    rawBody = await c.req.json();
+  } catch {
+    return c.json({ error: "Invalid JSON body." }, 400);
+  }
+
+  const parsed = verifyPredictionSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return c.json({ error: "ข้อมูลการตรวจสอบผลคำทำนายไม่ถูกต้อง" }, 400);
+  }
+
+  try {
+    const lineUserId = c.get("lineUserId");
+    await ensureUser(lineUserId);
+    const state = await verifyOpenPrediction(
+      lineUserId,
+      parsed.data.id,
+      parsed.data.verdict,
+      parsed.data.note
     );
     return c.json({ ok: true, state });
   } catch (err) {
