@@ -3,6 +3,14 @@
 > **Thai AI Spiritual & Fortune-Telling Platform on LINE OA & LINE LIFF**  
 > แพลตฟอร์มดูดวงและที่ปรึกษาทางจิตวิญญาณด้วย AI บน LINE Official Account และ LINE LIFF ที่ผสาน **การโทรคุยสดด้วยเสียงแบบเรียลไทม์ (Real-time AI Voice)**, **หัตถศาสตร์ไทยคลาสสิก 6 เส้นด้วย Computer Vision**, **ไพ่ทาโรต์ 78 ใบแบบ Elemental Dignity**, **ดวงรายวันและโหราศาสตร์ไทย**, และ **ระบบความจำระยะยาวส่วนบุคคล (Long-Term Memory Engine)**
 
+> [!NOTE]
+> **บันทึกเรื่องชื่อโปรเจกต์ (`MuteLive` ➔ `Mootiverse`):**  
+> โปรเจกต์นี้เริ่มต้นพัฒนาภายใต้ชื่อ **`MuteLive`** ก่อนที่ทีมจะเปลี่ยนชื่อแบรนด์เป็น **`Mootiverse`** (และเปลี่ยนชื่อ GitHub Repository เป็น `bosocmputer/mootiverse`) โดยยังคงใช้ชื่อ `mutelive` ในระบบภายในเพื่อความเสถียรของโครงสร้างพื้นฐาน:
+> - **Brand & GitHub Repo:** `Mootiverse` (`https://github.com/bosocmputer/mootiverse`)
+> - **Local Workspace Folder:** `MuteLive`
+> - **pnpm Packages:** `@mutelive/api`, `@mutelive/liff`
+> - **Docker & DB Identifiers:** `mutelive-api`, `mutelive-postgres`, `mutelive-cloudflared`, `mutelive-net`, `mutelive_pgdata`, DB `mutelive`
+
 ---
 
 ## สารบัญ (Table of Contents)
