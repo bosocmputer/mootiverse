@@ -1,0 +1,17 @@
+{
+  "name": "mutelive",
+  "private": true,
+  "packageManager": "pnpm@11.2.2",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "dev:api": "pnpm --filter @mutelive/api dev",
+    "dev:liff": "pnpm --filter @mutelive/liff dev",
+    "build": "pnpm --filter @mutelive/liff build && pnpm --filter @mutelive/api build",
+    "typecheck": "pnpm -r typecheck",
+    "start:spike": "pnpm --filter @mutelive/api start",
+    "tarot:validate": "pnpm --filter @mutelive/api exec tsx ../../scripts/validate_tarot.ts",
+    "tarot:seed": "pnpm --filter @mutelive/api exec tsx ../../scripts/seed_tarot.ts"
+  }
+}

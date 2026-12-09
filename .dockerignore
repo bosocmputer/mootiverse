@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.template
+node_modules
+*/node_modules
+.git
+.DS_Store
+apps/api/logs
+*.log
+*.key
+*.pem
+*.sqlite
+*.db
+.relay

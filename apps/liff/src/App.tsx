@@ -1,0 +1,1696 @@
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowLeft,
+  BookOpen,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  Clock,
+  ExternalLink,
+  Hand,
+  History,
+  LogIn,
+  MessageCircle,
+  MessageSquare,
+  Moon,
+  Phone,
+  PhoneOff,
+  Radio,
+  Shield,
+  Sparkles,
+  Volume2,
+  VolumeX,
+  XCircle
+} from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AdminPanel } from "./components/AdminPanel";
+import { HistoryPanel } from "./components/HistoryPanel";
+import { HoldToSpeakButton } from "./components/HoldToSpeakButton";
+import { InCallPalmBoard } from "./components/InCallPalmBoard";
+import { MysticLoadingOverlay } from "./components/MysticLoadingOverlay";
+import { PalmReaderMode } from "./components/PalmReaderMode";
+import { ProfileOnboardingModal } from "./components/ProfileOnboardingModal";
+import { SessionFeedbackCard } from "./components/SessionFeedbackCard";
+import { InlineShareCard } from "./components/ShareCardModal";
+import { TalkingAvatar } from "./components/TalkingAvatar";
+import { TarotBoard } from "./components/TarotBoard";
+import { TextTarotMode } from "./components/TextTarotMode";
+import { useLiffEnv } from "./hooks/useLiffEnv";
+import { useVoiceRoom } from "./hooks/useVoiceRoom";
+import { flushLineSummary } from "./lib/session-summary";
+import type { ShareCardData } from "./lib/share-card-canvas";
+import {
+  FORTUNE_TELLERS,
+  type FortuneTellerId,
+  getFortuneTeller
+} from "./lib/tellers";
+
+interface LastDisciplineReading {
+  sessionId: string;
+  discipline: string;
+  createdAt: string;
+  formattedDateTh: string;
+  daysAgo: number;
+  headline: string;
+  caution: string | null;
+  handSide?: "right" | "left" | null;
+}
+
+interface MeStatus {
+  isAdmin: boolean;
+  isBetaAllowed: boolean;
+  user?: {
+    nickname: string | null;
+    birth_date: string | null;
+    astrology?: {
+      zodiacTh?: string;
+      label?: string;
+    } | null;
+  };
+  quota: {
+    used: number;
+    limit: number;
+    remaining: number;
+    exhausted: boolean;
+  };
+  globalQuota?: {
+    used: number;
+    limit: number;
+    exhausted: boolean;
+  };
+  lastReadings?: {
+    palmistry: LastDisciplineReading | null;
+    tarot: LastDisciplineReading | null;
+    byDiscipline?: Record<string, LastDisciplineReading>;
+  };
+}
+
+function formatDaysAgoTh(daysAgo: number): string {
+  if (daysAgo <= 0) return "วันนี้";
+  if (daysAgo === 1) return "เมื่อวาน";
+  return `${daysAgo} วันที่แล้ว`;
+}
+
+function formatDuration(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+export function App() {
+  const liffEnv = useLiffEnv();
+  const [selectedTellerId, setSelectedTellerId] = useState<FortuneTellerId>(() => {
+    const params = new URLSearchParams(window.location.search);
+    const tellerParam = params.get("teller");
+    const modeParam = params.get("mode");
+    if (modeParam === "silent" || modeParam === "palm" || tellerParam === "pan") {
+      return "pan";
+    }
+    if (modeParam === "text" || tellerParam === "seer") {
+      return "seer";
+    }
+    try {
+      return window.localStorage.getItem("mootiverse_teller_id") === "seer"
+        ? "seer"
+        : "pan";
+    } catch {
+      return "pan";
+    }
+  });
+  const activeTeller = getFortuneTeller(selectedTellerId);
+
+  const handleSelectTeller = useCallback((id: FortuneTellerId) => {
+    setSelectedTellerId(id);
+    setPortraitBroken(false);
+    try {
+      window.localStorage.setItem("mootiverse_teller_id", id);
+    } catch {
+      // Ignore storage failures in restricted webviews
+    }
+  }, []);
+
+  const room = useVoiceRoom({
+    idToken: liffEnv.idToken,
+    initialTopic: liffEnv.initialTopic,
+    fortuneTellerId: activeTeller.id,
+    onAuthExpired: liffEnv.refreshAuth
+  });
+
+  const [logsOpen, setLogsOpen] = useState(false);
+  const [portraitBroken, setPortraitBroken] = useState(false);
+  const [meStatus, setMeStatus] = useState<MeStatus | null>(null);
+  const isAdmin = meStatus?.isAdmin ?? false;
+  const [roomMode, setRoomMode] = useState<"voice" | "text" | "palm">(() => {
+    const params = new URLSearchParams(window.location.search);
+    const modeParam = params.get("mode");
+    if (modeParam === "palm") return "palm";
+    if (modeParam === "text") return "text";
+    return "voice";
+  });
+  const [preferSilentMode] = useState(
+    () => new URLSearchParams(window.location.search).get("mode") === "silent"
+  );
+  const [hasPickedTeller, setHasPickedTeller] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    const t = params.get("teller");
+    const m = params.get("mode");
+    return t === "pan" || t === "seer" || m === "text" || m === "palm";
+  });
+  const [textSessionActive, setTextSessionActive] = useState(false);
+  const [palmSessionActive, setPalmSessionActive] = useState(false);
+  const [lastPalmShareData, setLastPalmShareData] = useState<ShareCardData | null>(null);
+  const [initialShareDaily, setInitialShareDaily] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get("share") === "daily";
+  });
+  const [activeTab, setActiveTab] = useState<"room" | "history" | "admin">(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("tab") === "history" || params.get("share") === "daily") {
+      return "history";
+    }
+    return "room";
+  });
+
+  const refreshMeStatus = useCallback(() => {
+    const token = liffEnv.idToken;
+    if (!token) {
+      setMeStatus(null);
+      return;
+    }
+    fetch("/api/sessions/me", {
+      headers: { Authorization: `Bearer ${token}` }
+    })
+      .then((res) => {
+        if (res.status === 401) {
+          liffEnv.refreshAuth();
+          return null;
+        }
+        return res.ok ? res.json() : null;
+      })
+      .then((data: Partial<MeStatus> | null) => {
+        if (!data) return;
+        const normalized: MeStatus = {
+          isAdmin: Boolean(data.isAdmin),
+          isBetaAllowed: data.isBetaAllowed !== false,
+          user: data.user,
+          quota: data.quota ?? { used: 0, limit: 2, remaining: 2, exhausted: false },
+          globalQuota: data.globalQuota,
+          lastReadings: data.lastReadings
+        };
+        setMeStatus(normalized);
+        const requestedTab = new URLSearchParams(window.location.search).get("tab");
+        if (normalized.isAdmin && requestedTab === "admin") {
+          setActiveTab("admin");
+        }
+      })
+      .catch(() => {});
+  }, [liffEnv.idToken, liffEnv.refreshAuth]);
+
+  useEffect(() => {
+    refreshMeStatus();
+  }, [refreshMeStatus]);
+
+  useEffect(() => {
+    if (activeTab === "room" && room.status === "idle") {
+      refreshMeStatus();
+    }
+  }, [activeTab, refreshMeStatus, room.status]);
+
+  useEffect(() => {
+    const sid = room.lastEndedSessionId;
+    const token = liffEnv.idToken;
+    if (!sid || !token) return;
+
+    const handleLeave = () => {
+      void flushLineSummary(sid, token, { keepalive: true });
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        handleLeave();
+      }
+    };
+
+    window.addEventListener("pagehide", handleLeave);
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      window.removeEventListener("pagehide", handleLeave);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, [liffEnv.idToken, room.lastEndedSessionId]);
+
+  const isDebugMode =
+    new URLSearchParams(window.location.search).get("debug") === "1";
+
+  const [volumePopoverOpen, setVolumePopoverOpen] = useState(false);
+  const [userScrolledUp, setUserScrolledUp] = useState(false);
+  const voiceScrollRef = useRef<HTMLDivElement | null>(null);
+  const isPinnedToBottomRef = useRef(true);
+  const wasRevealedRef = useRef(false);
+  const wasPalmRevealedRef = useRef(false);
+  const lastNonZeroVolumeRef = useRef(0.72);
+  const lastTranscriptText =
+    room.transcripts[room.transcripts.length - 1]?.text ?? "";
+
+  const handleVoiceScroll = useCallback(() => {
+    const el = voiceScrollRef.current;
+    if (!el) return;
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = distFromBottom < 72;
+    isPinnedToBottomRef.current = nearBottom;
+    setUserScrolledUp(!nearBottom);
+  }, []);
+
+  const jumpToLatest = useCallback(() => {
+    const el = voiceScrollRef.current;
+    isPinnedToBottomRef.current = true;
+    setUserScrolledUp(false);
+    if (el) {
+      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (room.status !== "connected") {
+      setVolumePopoverOpen(false);
+    }
+    if (room.status === "connecting" || room.status === "idle") {
+      isPinnedToBottomRef.current = true;
+      setUserScrolledUp(false);
+    }
+  }, [room.status]);
+
+  useEffect(() => {
+    const hasRevealed = Boolean(room.revealedCards && room.revealedCards.length > 0);
+    if (hasRevealed && !wasRevealedRef.current) {
+      isPinnedToBottomRef.current = false;
+      setUserScrolledUp(false);
+      if (voiceScrollRef.current) {
+        voiceScrollRef.current.scrollTop = 0;
+      }
+    }
+    wasRevealedRef.current = hasRevealed;
+  }, [room.revealedCards]);
+
+  useEffect(() => {
+    const hasPalm = Boolean(room.inCallPalmResult);
+    if (hasPalm && !wasPalmRevealedRef.current) {
+      isPinnedToBottomRef.current = false;
+      setUserScrolledUp(false);
+      if (voiceScrollRef.current) {
+        voiceScrollRef.current.scrollTop = 0;
+      }
+    }
+    wasPalmRevealedRef.current = hasPalm;
+  }, [room.inCallPalmResult]);
+
+  useEffect(() => {
+    if (room.transcripts.length === 0) return;
+    const el = voiceScrollRef.current;
+    if (!el) return;
+    if (isPinnedToBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+    } else if (el.scrollHeight > el.clientHeight + 24) {
+      setUserScrolledUp(true);
+    }
+  }, [room.transcripts.length, lastTranscriptText]);
+
+  const isVoiceCallActive =
+    activeTab === "room" && roomMode === "voice" && room.status !== "idle";
+
+  const isBusy =
+    room.status === "connecting" ||
+    room.status === "connected" ||
+    textSessionActive ||
+    palmSessionActive;
+  const needsLineLogin =
+    liffEnv.liffIdConfigured && liffEnv.ready && !liffEnv.isLoggedIn;
+  const blockedReason = !meStatus
+    ? null
+    : !meStatus.isBetaAllowed
+      ? "ห้องดูดวงส่วนตัวเปิดรับเฉพาะสมาชิกที่ได้รับเชิญ กรุณาแจ้งทีมงานเปิดสิทธิ์ให้ก่อนนะคะ"
+      : meStatus.quota.exhausted
+        ? `วันนี้คุณดูดวงครบ ${meStatus.quota.used}/${meStatus.quota.limit} รอบแล้วนะคะ เพื่อให้พลังงานและคำทำนายแม่นยำ พรุ่งนี้ค่อยมาดูใหม่ หรืออ่านบันทึกย้อนหลังได้เลยค่ะ`
+        : meStatus.globalQuota?.exhausted
+          ? `วันนี้ห้องดูดวงเปิดให้บริการครบโควตาทั้งระบบ (${meStatus.globalQuota.limit} รอบ/วัน) แล้วนะคะ พรุ่งนี้ค่อยกลับมาดูดวงใหม่ หรืออ่านบันทึกย้อนหลังได้เลยค่ะ`
+          : null;
+  const showIosFallback =
+    room.errorInfo?.kind === "mic_permission" ||
+    room.errorInfo?.kind === "insecure" ||
+    (liffEnv.isInClient && liffEnv.os === "ios" && room.status === "error");
+
+  const isTarotOrPalmBoardActive =
+    room.cardDrawRequest !== null ||
+    (room.revealedCards !== null && room.revealedCards.length > 0) ||
+    room.palmScanRequest !== null ||
+    room.inCallPalmResult !== null;
+
+  const statusText = (() => {
+    if (room.status === "connecting") {
+      return "กำลังเชื่อมต่อห้องสนทนา...";
+    }
+    if (room.status === "error") {
+      return "เชื่อมต่อห้องเสียงไม่สำเร็จ";
+    }
+    if (room.palmScanRequest) {
+      return "เตรียมถ่ายหรือเลือกรูปฝ่ามือด้านล่าง";
+    }
+    if (room.cardDrawRequest) {
+      return "ตั้งจิตเลือกไพ่ทาโร่บนสำรับด้านล่าง";
+    }
+    if (room.aiSpeaking) {
+      return `${activeTeller.name}กำลังพูด...`;
+    }
+    if (room.aiThinking) {
+      return `${activeTeller.shortName}กำลังฟังและเตรียมคำตอบ...`;
+    }
+    if (room.pttActive) {
+      return "กำลังฟังคุณพูด — ปล่อยนิ้วเพื่อส่ง";
+    }
+    return `กดปุ่มไมค์ด้านล่างค้างไว้เพื่อพูดกับ${activeTeller.shortName}`;
+  })();
+
+  const renderCallDialogue = (emptyText: string) => (
+    <>
+      <div className="space-y-2.5 text-[15px] leading-relaxed">
+        {room.transcripts.length === 0 ? (
+          <p className="text-sm text-[#B0A2C6]">{emptyText}</p>
+        ) : (
+          room.transcripts.map((item) => (
+            <div
+              key={item.id}
+              className={
+                item.role === "user"
+                  ? "ml-8 rounded-2xl rounded-br-sm border border-[#D4AF6A]/30 bg-[#231838] px-3.5 py-2.5 text-[#F5F0FA]"
+                  : "mr-6 rounded-2xl rounded-bl-sm border border-[#2E2245] bg-[#140E20] px-3.5 py-2.5 text-[#F5F0FA]"
+              }
+            >
+              <div className="mb-0.5 flex items-center justify-between text-[11px] text-[#B0A2C6] tabular-nums">
+                <span className="font-medium text-[#ECD29E]">
+                  {item.role === "user" ? "คุณ" : activeTeller.name}
+                </span>
+                <span>
+                  {isDebugMode &&
+                  item.role === "assistant" &&
+                  item.latencyMs !== undefined
+                    ? `ตอบใน ${(item.latencyMs / 1000).toFixed(2)}s`
+                    : item.time}
+                  {isDebugMode && item.durationMs !== undefined
+                    ? ` · ${(item.durationMs / 1000).toFixed(1)}s`
+                    : ""}
+                </span>
+              </div>
+              <p
+                className={`leading-relaxed ${
+                  item.role === "user" && !item.final
+                    ? "italic text-[#D9CFE8]/80"
+                    : ""
+                }`}
+              >
+                {item.text}
+              </p>
+            </div>
+          ))
+        )}
+      </div>
+
+      {room.status === "connected" && room.micWarning && (
+        <div className="mt-3 rounded-2xl border border-[#D4AF6A]/55 bg-[#1E1530] p-3.5 text-left text-xs text-[#F5F0FA]">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#ECD29E]" />
+            <div className="flex-1 space-y-2">
+              <p className="leading-relaxed">{room.micWarning}</p>
+              <div className="flex flex-wrap gap-2">
+                {liffEnv.isInClient && liffEnv.os === "ios" && (
+                  <button
+                    type="button"
+                    onClick={liffEnv.openExternalBrowser}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#D4AF6A] px-3 py-1.5 text-[11px] font-semibold text-[#0B0712]"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    เปิดใน Safari
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={room.clearMicWarning}
+                  className="rounded-xl border border-[#2E2245] bg-[#140E20] px-3 py-1.5 text-[11px] font-medium text-[#B0A2C6] transition hover:text-[#F5F0FA]"
+                >
+                  ปิด
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {room.errorInfo && (
+        <div className="mt-3 rounded-2xl border border-[#E07A85]/45 bg-[#27131D] p-3.5 text-left text-xs text-[#F5F0FA]">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#E07A85]" />
+            <div className="space-y-2">
+              <p className="leading-relaxed">{room.errorInfo.message}</p>
+              {showIosFallback && (
+                <button
+                  type="button"
+                  onClick={liffEnv.openExternalBrowser}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#E07A85] px-3 py-1.5 text-[11px] font-semibold text-[#0B0712]"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  เปิดในเบราว์เซอร์ Safari
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+
+  return (
+    <div
+      className={
+        isVoiceCallActive
+          ? "mx-auto flex h-dvh w-full max-w-md flex-col overflow-hidden px-4 pt-3"
+          : "mx-auto flex min-h-dvh w-full max-w-md flex-col px-5 pt-4"
+      }
+    >
+      {/* Minimal Editorial Header (switches cleanly between Home and In-Call App-Shell) */}
+      <header
+        className={
+          isVoiceCallActive
+            ? "relative shrink-0 border-b border-[#2E2245]/75 pb-2.5"
+            : "pb-3"
+        }
+      >
+        <div className="flex items-center justify-between gap-2.5">
+          {isVoiceCallActive && isTarotOrPalmBoardActive ? (
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <TalkingAvatar
+                size="sm"
+                avatarUrl={activeTeller.avatarUrl}
+                name={activeTeller.name}
+                aiSpeaking={room.aiSpeaking}
+                aiThinking={room.aiThinking}
+                aiLevel={room.aiLevel}
+                pttActive={room.pttActive}
+                micLevel={room.micLevel}
+                status={room.status}
+              />
+              <div className="min-w-0">
+                <h1 className="font-display truncate text-base font-semibold text-[#F5F0FA]">
+                  {activeTeller.name}
+                </h1>
+                <p className="truncate text-[11px] text-[#B0A2C6]">{statusText}</p>
+              </div>
+            </div>
+          ) : (
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2.5">
+                {!isVoiceCallActive && (
+                  <img
+                    src="/images/mootiverse-mark.png?v=2"
+                    alt="Mootiverse"
+                    className="h-9 w-9 shrink-0 rounded-full object-cover ring-1 ring-[#D4AF6A]/65 shadow-[0_0_14px_rgba(212,175,106,0.28)]"
+                  />
+                )}
+                <div className="min-w-0">
+                  <div className="flex items-baseline gap-2">
+                    <h1 className="font-display truncate text-xl font-semibold text-[#F5F0FA]">
+                      {isVoiceCallActive ? activeTeller.name : "Mootiverse"}
+                    </h1>
+                    {!isVoiceCallActive && (
+                      <span className="text-xs font-medium text-[#B0A2C6]">มูติเวิร์ส</span>
+                    )}
+                  </div>
+                  {liffEnv.initialTopic && (
+                    <p className="mt-0.5 truncate text-xs text-[#B8A3E3]">
+                      หัวข้อ: {liffEnv.initialTopic}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {room.status === "connected" ? (
+            <div className="flex shrink-0 items-center gap-1.5">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#6EC29C]/40 bg-[#140E20] px-2.5 py-1 text-xs font-medium text-[#6EC29C] tabular-nums">
+                <Radio className="h-3 w-3 animate-pulse" />
+                {formatDuration(room.elapsedSeconds)} / {formatDuration(room.maxSessionSeconds)}
+              </span>
+
+              <button
+                type="button"
+                aria-label={`ปรับระดับเสียง${activeTeller.name}`}
+                aria-expanded={volumePopoverOpen}
+                onClick={() => setVolumePopoverOpen((v) => !v)}
+                className={`flex h-8 w-8 items-center justify-center rounded-full border transition ${
+                  volumePopoverOpen
+                    ? "border-[#D4AF6A] bg-[#1E1530] text-[#ECD29E]"
+                    : "border-[#2E2245] bg-[#140E20] text-[#ECD29E] hover:border-[#D4AF6A]/60"
+                }`}
+              >
+                {room.speakerVolume === 0 ? (
+                  <VolumeX className="h-4 w-4 text-[#E07A85]" />
+                ) : (
+                  <Volume2 className="h-4 w-4" />
+                )}
+              </button>
+
+              {(room.cardDrawRequest || room.palmScanRequest) && (
+                <button
+                  type="button"
+                  aria-label="วางสาย"
+                  onClick={() => room.disconnect("completed")}
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-[#E07A85] text-[#0B0712] transition hover:opacity-90"
+                >
+                  <PhoneOff className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+          ) : room.status === "connecting" ? (
+            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#433263] bg-[#140E20] px-3 py-1 text-xs font-medium text-[#ECD29E]">
+              <Radio className="h-3 w-3" />
+              กำลังเชื่อมต่อ
+            </span>
+          ) : meStatus && !blockedReason ? (
+            <span className="inline-flex shrink-0 items-center rounded-full border border-[#2E2245] bg-[#140E20] px-3 py-1 text-xs font-medium text-[#ECD29E] tabular-nums">
+              เหลือ {meStatus.quota.remaining}/{meStatus.quota.limit} รอบ
+            </span>
+          ) : null}
+        </div>
+
+        {/* Compact Speaker Volume Popover */}
+        {isVoiceCallActive && volumePopoverOpen && room.status === "connected" && (
+          <>
+            <div
+              aria-hidden="true"
+              className="fixed inset-0 z-20"
+              onClick={() => setVolumePopoverOpen(false)}
+            />
+            <div className="absolute right-0 top-full z-30 mt-2 w-64 rounded-2xl border border-[#2E2245] bg-[#140E20] p-3 shadow-[0_16px_36px_rgba(0,0,0,0.8)]">
+              <div className="mb-2 flex items-center justify-between text-xs">
+                <span className="font-medium text-[#ECD29E]">ระดับเสียง{activeTeller.name}</span>
+                <span className="font-semibold text-[#F5F0FA] tabular-nums">
+                  {Math.round(room.speakerVolume * 100)}%
+                </span>
+              </div>
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  aria-label={room.speakerVolume === 0 ? `เปิดเสียง${activeTeller.shortName}` : `ปิดเสียง${activeTeller.shortName}ชั่วคราว`}
+                  onClick={() => {
+                    if (room.speakerVolume > 0) {
+                      lastNonZeroVolumeRef.current = room.speakerVolume;
+                      room.setSpeakerVolume(0);
+                    } else {
+                      room.setSpeakerVolume(lastNonZeroVolumeRef.current || 0.72);
+                    }
+                  }}
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#2E2245] bg-[#1E1530] text-[#ECD29E]"
+                >
+                  {room.speakerVolume === 0 ? (
+                    <VolumeX className="h-4 w-4 text-[#E07A85]" />
+                  ) : (
+                    <Volume2 className="h-4 w-4" />
+                  )}
+                </button>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={Math.round(room.speakerVolume * 100)}
+                  onChange={(e) => {
+                    const next = Number(e.target.value) / 100;
+                    if (next > 0) {
+                      lastNonZeroVolumeRef.current = next;
+                    }
+                    room.setSpeakerVolume(next);
+                  }}
+                  aria-label={`สไลเดอร์ระดับเสียง${activeTeller.name}`}
+                  className="h-1.5 flex-1 cursor-pointer accent-[#D4AF6A]"
+                />
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* Developer Diagnostics & Provider Switch (Only when ?debug=1) */}
+        {isDebugMode && (
+          <div className="mt-3 space-y-2 rounded-xl border border-[#2E2245] bg-[#140E20] p-2.5 text-xs">
+            <div className="grid grid-cols-4 gap-1.5 text-[11px] text-[#B0A2C6]">
+              <div className="flex items-center gap-1 truncate">
+                {liffEnv.isSecureContext ? (
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#6EC29C]" />
+                ) : (
+                  <XCircle className="h-3.5 w-3.5 shrink-0 text-[#E07A85]" />
+                )}
+                <span className="truncate">
+                  {liffEnv.isSecureContext ? "HTTPS OK" : "Not HTTPS"}
+                </span>
+              </div>
+              <div className="truncate text-center">
+                {liffEnv.isInClient ? "LINE In-App" : "Browser"}
+              </div>
+              <div className="truncate text-center uppercase">{liffEnv.os}</div>
+              <div className="truncate text-right tabular-nums">
+                {liffEnv.idToken ? "LIFF Auth" : `Mic:${room.micChunksSent}`}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5 pt-1">
+              {room.providers.map((p) => {
+                const active = room.selectedProvider === p.id;
+                const disabled = isBusy || !p.configured || (!room.allowSwitch && !active);
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => room.setSelectedProvider(p.id)}
+                    className={`rounded-lg px-2.5 py-1.5 text-left transition ${
+                      active
+                        ? "bg-[#D4AF6A]/20 text-[#ECD29E]"
+                        : "bg-[#1E1530] text-[#B0A2C6]"
+                    } disabled:opacity-45`}
+                  >
+                    <div className="text-[11px] font-medium">{p.label}</div>
+                    <div className="truncate text-[10px] opacity-80">
+                      {p.configured ? p.model : "ยังไม่ใส่ API Key"}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </header>
+
+      {activeTab === "admin" && isAdmin ? (
+        <main className="flex-1 pb-6">
+          <AdminPanel idToken={liffEnv.idToken} />
+        </main>
+      ) : activeTab === "history" ? (
+        <main className="flex-1 pb-6">
+          <HistoryPanel
+            idToken={liffEnv.idToken}
+            isLoggedIn={liffEnv.isLoggedIn}
+            liffIdConfigured={liffEnv.liffIdConfigured}
+            initialShareDaily={initialShareDaily}
+            onConsumedShareDaily={() => setInitialShareDaily(false)}
+            onLogin={liffEnv.login}
+          />
+        </main>
+      ) : !hasPickedTeller && room.status === "idle" && !room.lastEndedSessionId ? (
+        <main className="flex flex-1 flex-col pb-4">
+          <div className="space-y-4">
+            <div className="text-left">
+              <h2 className="font-display text-lg font-semibold text-[#F5F0FA]">
+                เลือกหมอดูประจำรอบนี้
+              </h2>
+              <p className="mt-0.5 text-xs text-[#B0A2C6]">
+                {preferSilentMode
+                  ? "เลือกศาสตร์ที่ต้องการตรวจดวงชะตาแบบไม่โทรได้เลยค่ะ"
+                  : "เลือกหมอดูและศาสตร์ที่ตรงใจคุณในจักรวาล Mootiverse"}
+              </p>
+            </div>
+
+            {blockedReason && (
+              <div className="rounded-2xl border border-[#E07A85]/45 bg-[#27131D] p-3.5 text-left text-xs text-[#F5F0FA]">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#E07A85]" />
+                  <div className="flex-1 space-y-2">
+                    <p className="leading-relaxed">{blockedReason}</p>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("history")}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#2E2245] bg-[#140E20] px-3 py-1.5 text-[11px] font-medium text-[#ECD29E] transition hover:border-[#D4AF6A]"
+                    >
+                      <History className="h-3.5 w-3.5" />
+                      เปิดสมุดบันทึกดวง
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-3.5">
+              {FORTUNE_TELLERS.map((t) => {
+                const isPalmistry = t.discipline === "palmistry";
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => {
+                      handleSelectTeller(t.id);
+                      setHasPickedTeller(true);
+                      if (preferSilentMode) {
+                        setRoomMode(isPalmistry ? "palm" : "text");
+                      } else {
+                        setRoomMode("voice");
+                      }
+                    }}
+                    className="group w-full overflow-hidden rounded-2xl border border-[#2E2245] bg-[#140E20] text-left shadow-[0_14px_34px_rgba(0,0,0,0.55)] transition hover:border-[#D4AF6A]/75"
+                  >
+                    <div className="relative h-48 w-full overflow-hidden bg-[#1E1530]">
+                      <img
+                        src={t.avatarUrl}
+                        alt={t.name}
+                        className="h-full w-full object-cover object-top transition duration-300 group-hover:scale-[1.02]"
+                      />
+                      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#140E20] via-[#140E20]/25 to-transparent" />
+                      <span className="absolute top-3 left-3 inline-flex items-center gap-1 rounded-full border border-[#D4AF6A]/50 bg-[#0B0712]/80 px-2.5 py-1 text-[11px] font-semibold text-[#ECD29E] backdrop-blur-sm">
+                        {isPalmistry ? (
+                          <Hand className="h-3 w-3" />
+                        ) : (
+                          <BookOpen className="h-3 w-3" />
+                        )}
+                        {t.badge}
+                      </span>
+                      <span className="absolute top-3 right-3 inline-flex items-center gap-1 rounded-full border border-[#433263] bg-[#0B0712]/80 px-2.5 py-1 text-[10px] font-medium text-[#D9CFE8] backdrop-blur-sm">
+                        <Clock className="h-3 w-3 text-[#6EC29C]" />
+                        {t.cadenceBadge}
+                      </span>
+                    </div>
+                    <div className="space-y-2 p-4 pt-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="font-display text-lg font-semibold text-[#F5F0FA]">
+                          {t.name}
+                        </h3>
+                        <span className="inline-flex items-center gap-1 rounded-xl bg-[#D4AF6A] px-3 py-1.5 text-xs font-semibold text-[#0B0712] transition group-hover:bg-[#ECD29E]">
+                          {preferSilentMode
+                            ? isPalmistry
+                              ? "สแกนลายมือ"
+                              : "เปิดไพ่ถาม"
+                            : `เลือกดูกับ${t.shortName}`}
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        </span>
+                      </div>
+                      <p className="text-xs leading-relaxed text-[#D9CFE8]">
+                        {t.bestFor}
+                      </p>
+                      {(() => {
+                        const last =
+                          meStatus?.lastReadings?.byDiscipline?.[t.discipline] ??
+                          (isPalmistry
+                            ? meStatus?.lastReadings?.palmistry
+                            : meStatus?.lastReadings?.tarot);
+                        return last ? (
+                          <div className="flex items-center gap-1.5 rounded-xl border border-[#2E2245] bg-[#0B0712]/75 px-2.5 py-1.5 text-[11px] text-[#B0A2C6]">
+                            <History className="h-3 w-3 shrink-0 text-[#ECD29E]" />
+                            <span className="shrink-0 font-medium text-[#ECD29E]">
+                              ล่าสุด {formatDaysAgoTh(last.daysAgo)}:
+                            </span>
+                            <span className="min-w-0 truncate text-[#D9CFE8]">
+                              {last.headline}
+                            </span>
+                          </div>
+                        ) : meStatus ? (
+                          <div className="flex items-center gap-1.5 text-[11px] text-[#B0A2C6]">
+                            <Sparkles className="h-3 w-3 shrink-0 text-[#B8A3E3]" />
+                            <span>ยังไม่เคยดูกับ{t.shortName}</span>
+                          </div>
+                        ) : null;
+                      })()}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-center text-[11px] leading-relaxed text-[#B0A2C6]">
+              ดูทั้ง 2 ศาสตร์วันเดียวกันได้ — ลายมือดูแผนที่ชีวิตระยะยาว · ไพ่ทาโร่ดูสถานการณ์เฉพาะหน้า
+            </p>
+          </div>
+        </main>
+      ) : roomMode === "palm" || roomMode === "text" ? (
+        <main className="flex flex-1 flex-col pb-4">
+          {!palmSessionActive && !textSessionActive && (
+            <div className="mb-3 space-y-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setPalmSessionActive(false);
+                  setTextSessionActive(false);
+                  setRoomMode("voice");
+                  setHasPickedTeller(false);
+                }}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-[#B0A2C6] transition hover:text-[#ECD29E]"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                เปลี่ยนหมอดู
+              </button>
+              <div
+                role="tablist"
+                aria-label="เลือกโหมดดูดวงแบบไม่โทร"
+                className="grid grid-cols-2 gap-1.5 rounded-2xl border border-[#2E2245] bg-[#140E20] p-1"
+              >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={roomMode === "palm"}
+                onClick={() => {
+                  setRoomMode("palm");
+                  handleSelectTeller("pan");
+                }}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-semibold transition ${
+                  roomMode === "palm"
+                    ? "bg-[#1E1530] text-[#ECD29E] ring-1 ring-[#D4AF6A]/65"
+                    : "text-[#B0A2C6] hover:text-[#F5F0FA]"
+                }`}
+              >
+                <Hand className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">สแกนลายมือ · คำออย</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={roomMode === "text"}
+                onClick={() => {
+                  setRoomMode("text");
+                  handleSelectTeller("seer");
+                }}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-semibold transition ${
+                  roomMode === "text"
+                    ? "bg-[#1E1530] text-[#ECD29E] ring-1 ring-[#D4AF6A]/65"
+                    : "text-[#B0A2C6] hover:text-[#F5F0FA]"
+                }`}
+              >
+                <BookOpen className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">พิมพ์ถามไพ่ · เซีย</span>
+              </button>
+            </div>
+            </div>
+          )}
+
+          {blockedReason && !palmSessionActive && !textSessionActive && (
+            <div className="mb-3 rounded-2xl border border-[#E07A85]/45 bg-[#27131D] p-3.5 text-left text-xs text-[#F5F0FA]">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#E07A85]" />
+                <div className="flex-1 space-y-2">
+                  <p className="leading-relaxed">{blockedReason}</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPalmSessionActive(false);
+                      setTextSessionActive(false);
+                      setRoomMode("voice");
+                      setActiveTab("history");
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#2E2245] bg-[#140E20] px-3 py-1.5 text-[11px] font-medium text-[#ECD29E] transition hover:border-[#D4AF6A]"
+                  >
+                    <History className="h-3.5 w-3.5" />
+                    เปิดสมุดบันทึกดวง
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {roomMode === "palm" ? (
+            <PalmReaderMode
+              idToken={liffEnv.idToken}
+              isLoggedIn={liffEnv.isLoggedIn}
+              liffIdConfigured={liffEnv.liffIdConfigured}
+              initialTopic={liffEnv.initialTopic}
+              blockedReason={blockedReason}
+              teller={getFortuneTeller("pan")}
+              isInClient={liffEnv.isInClient}
+              onLogin={liffEnv.login}
+              onAuthExpired={liffEnv.refreshAuth}
+              onCloseWindow={liffEnv.closeWindow}
+              onActiveChange={setPalmSessionActive}
+              onBackToHome={() => {
+                setPalmSessionActive(false);
+                setRoomMode("voice");
+              }}
+              onOpenHistory={() => {
+                setPalmSessionActive(false);
+                setRoomMode("voice");
+                setActiveTab("history");
+              }}
+              onSessionCompleted={refreshMeStatus}
+              onStartVoiceCall={(palmSessionId, shareCardData) => {
+                setLastPalmShareData(shareCardData);
+                handleSelectTeller("pan");
+                setPalmSessionActive(false);
+                setRoomMode("voice");
+                void room.connect({
+                  fortuneTellerId: "pan",
+                  palmSessionId
+                });
+              }}
+            />
+          ) : (
+            <TextTarotMode
+              idToken={liffEnv.idToken}
+              isLoggedIn={liffEnv.isLoggedIn}
+              liffIdConfigured={liffEnv.liffIdConfigured}
+              initialTopic={liffEnv.initialTopic}
+              blockedReason={blockedReason}
+              teller={getFortuneTeller("seer")}
+              userProfile={meStatus?.user ?? null}
+              isInClient={liffEnv.isInClient}
+              onLogin={liffEnv.login}
+              onCloseWindow={liffEnv.closeWindow}
+              onActiveChange={setTextSessionActive}
+              onBackToHome={() => {
+                setTextSessionActive(false);
+                setRoomMode("voice");
+              }}
+              onOpenHistory={() => {
+                setTextSessionActive(false);
+                setRoomMode("voice");
+                setActiveTab("history");
+              }}
+              onSessionCompleted={refreshMeStatus}
+            />
+          )}
+        </main>
+      ) : (
+        <>
+          <main
+            className={
+              isVoiceCallActive
+                ? "flex flex-1 min-h-0 flex-col"
+                : "flex flex-1 flex-col pb-4"
+            }
+          >
+            {room.status === "idle" && !isTarotOrPalmBoardActive && room.lastEndedSessionId ? (
+              /* Focused Dedicated Post-Call Summary Screen */
+              <div className="space-y-4 pt-1 pb-6">
+                {/* 1. Primary Focus: Shareable Summary Card */}
+                {(() => {
+                  const palmShare = room.lastEndedPalmShareData ?? lastPalmShareData;
+                  if (room.lastEndedWasPalm && palmShare) {
+                    return (
+                      <InlineShareCard
+                        title="การ์ดผลวิเคราะห์ลายมือ (9:16)"
+                        data={palmShare}
+                      />
+                    );
+                  }
+                  if (room.lastEndedReading) {
+                    return (
+                      <InlineShareCard
+                        data={{
+                          kind: "reading",
+                          formattedDateTh: new Date().toLocaleDateString("th-TH", {
+                            day: "numeric",
+                            month: "short",
+                            year: "numeric"
+                          }),
+                          spreadName: room.lastEndedReading.spreadName,
+                          headline: room.lastEndedReading.headline,
+                          overview: room.lastEndedReading.overview,
+                          advice: room.lastEndedReading.advice,
+                          tellerName: activeTeller.name,
+                          tellerAvatarUrl: activeTeller.avatarUrl,
+                          cards: room.lastEndedReading.cards.map((c) => ({
+                            nameTh: c.nameTh,
+                            nameEn: c.nameEn,
+                            orientation: c.orientation,
+                            orientationLabel: c.orientationLabel,
+                            imageFilename: c.imageFilename
+                          }))
+                        }}
+                      />
+                    );
+                  }
+                  return null;
+                })()}
+
+                {/* 3. Quick Feedback */}
+                {liffEnv.idToken && (
+                  <SessionFeedbackCard
+                    sessionId={room.lastEndedSessionId}
+                    mode={room.lastEndedWasPalm ? "palm" : "voice"}
+                    idToken={liffEnv.idToken}
+                    tellerName={activeTeller.name}
+                    tellerShortName={activeTeller.shortName}
+                  />
+                )}
+
+                {/* 3. Clear Bottom Exit Actions */}
+                <div className="space-y-2.5 pt-1">
+                  {liffEnv.isInClient && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await Promise.race([
+                          flushLineSummary(
+                            room.lastEndedSessionId,
+                            liffEnv.idToken,
+                            { keepalive: true }
+                          ),
+                          new Promise((resolve) => setTimeout(resolve, 700))
+                        ]);
+                        liffEnv.closeWindow();
+                      }}
+                      className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#6EC29C] py-3.5 text-sm font-semibold text-[#0B0712] transition hover:opacity-95"
+                    >
+                      <MessageCircle className="h-4 w-4" />
+                      กลับไปแชต LINE
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void flushLineSummary(
+                        room.lastEndedSessionId,
+                        liffEnv.idToken,
+                        { keepalive: true }
+                      );
+                      setLastPalmShareData(null);
+                      room.clearLastEndedSessionId();
+                      room.clearDisconnectNotice();
+                    }}
+                    className={`flex w-full items-center justify-center gap-2 rounded-2xl py-3.5 text-sm font-semibold transition ${
+                      liffEnv.isInClient
+                        ? "border border-[#2E2245] bg-[#140E20] text-[#ECD29E] hover:border-[#D4AF6A]"
+                        : "bg-[#D4AF6A] text-[#0B0712] hover:bg-[#ECD29E]"
+                    }`}
+                  >
+                    <Moon className="h-4 w-4" />
+                    กลับหน้าหลัก Mootiverse
+                  </button>
+                </div>
+              </div>
+            ) : room.status === "idle" && !isTarotOrPalmBoardActive ? (
+              /* Atmospheric Sanctuary Home */
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setHasPickedTeller(false)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#2E2245] bg-[#140E20] px-3 py-1.5 text-xs font-medium text-[#ECD29E] transition hover:border-[#D4AF6A]"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    เปลี่ยนหมอดู
+                  </button>
+                  <span className="rounded-full border border-[#433263] bg-[#1E1530] px-2.5 py-1 text-[11px] font-medium text-[#D9CFE8]">
+                    {activeTeller.badge}
+                  </span>
+                </div>
+
+                {/* Editorial Portrait Hero Card (shadow only — no 1px border ghost card) */}
+                <section className="relative aspect-[4/4.2] max-h-[310px] w-full overflow-hidden rounded-2xl bg-[#140E20] shadow-[0_24px_48px_rgba(0,0,0,0.68)]">
+                  {portraitBroken ? (
+                    <div className="flex h-full w-full items-center justify-center bg-[#1E1530] text-[#ECD29E]">
+                      <Moon className="h-12 w-12" />
+                    </div>
+                  ) : (
+                    <img
+                      src={activeTeller.avatarUrl}
+                      alt={activeTeller.name}
+                      onError={() => setPortraitBroken(true)}
+                      className="h-full w-full object-cover object-top"
+                    />
+                  )}
+                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0B0712] via-[#0B0712]/45 to-transparent" />
+                  <div className="absolute inset-x-0 bottom-0 p-5 text-left">
+                    <h2 className="font-display text-[26px] font-semibold leading-tight text-[#F5F0FA]">
+                      {activeTeller.name}
+                    </h2>
+                    <p className="mt-1 text-sm leading-relaxed text-[#D9CFE8]">
+                      {activeTeller.description}
+                    </p>
+                  </div>
+                </section>
+
+                {/* Discipline Guidance + Latest Reading Card (Soft Guidance, Never Hard-Lock) */}
+                {(() => {
+                  const activeLastReading =
+                    meStatus?.lastReadings?.byDiscipline?.[activeTeller.discipline] ??
+                    (activeTeller.discipline === "palmistry"
+                      ? meStatus?.lastReadings?.palmistry
+                      : meStatus?.lastReadings?.tarot);
+                  return (
+                    <section className="space-y-2 rounded-2xl border border-[#2E2245] bg-[#140E20] p-3.5 text-left">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-[#ECD29E]">
+                          <Clock className="h-3.5 w-3.5 text-[#6EC29C]" />
+                          {activeTeller.cadenceBadge}
+                        </span>
+                        <span className="text-[#B0A2C6]">{activeTeller.bestFor}</span>
+                      </div>
+                      <p className="text-[11px] leading-relaxed text-[#B0A2C6]">
+                        {activeTeller.recommendedCadence}
+                      </p>
+
+                      {activeLastReading && (
+                        <div className="flex items-center justify-between gap-2.5 rounded-xl border border-[#433263]/75 bg-[#0B0712]/80 px-3 py-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[10px] font-medium text-[#ECD29E]">
+                              ผลดูล่าสุดของคุณ · {formatDaysAgoTh(activeLastReading.daysAgo)}
+                              {activeLastReading.formattedDateTh
+                                ? ` (${activeLastReading.formattedDateTh})`
+                                : ""}
+                            </div>
+                            <div className="mt-0.5 truncate text-xs text-[#F5F0FA]">
+                              {activeLastReading.headline}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab("history")}
+                            className="shrink-0 rounded-lg border border-[#2E2245] bg-[#1E1530] px-2.5 py-1 text-[11px] font-medium text-[#ECD29E] transition hover:border-[#D4AF6A]"
+                          >
+                            ดูผลเดิม
+                          </button>
+                        </div>
+                      )}
+
+                      {activeTeller.discipline === "palmistry" &&
+                        activeLastReading &&
+                        activeLastReading.daysAgo <= 7 && (
+                          <p className="rounded-xl bg-[#1E1530]/75 px-3 py-1.5 text-[11px] leading-relaxed text-[#D9CFE8]">
+                            คุณเพิ่งสแกนลายมือไปเมื่อ{" "}
+                            {formatDaysAgoTh(activeLastReading.daysAgo)} — อ่านผลเดิม
+                            สแกนมืออีกข้าง หรือโทรคุยเรื่องใหม่ได้ตามสะดวกค่ะ
+                          </p>
+                        )}
+                    </section>
+                  );
+                })()}
+
+                {/* Quota / Beta Access Warning */}
+                {blockedReason && (
+                  <div className="rounded-2xl border border-[#E07A85]/45 bg-[#27131D] p-3.5 text-left text-xs text-[#F5F0FA]">
+                    <div className="flex items-start gap-2.5">
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#E07A85]" />
+                      <div className="flex-1 space-y-2">
+                        <p className="leading-relaxed">{blockedReason}</p>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab("history")}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-[#2E2245] bg-[#140E20] px-3 py-1.5 text-[11px] font-medium text-[#ECD29E] transition hover:border-[#D4AF6A]"
+                        >
+                          <History className="h-3.5 w-3.5" />
+                          เปิดสมุดบันทึกดวง
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Primary Action adapts symmetrically to activeTeller.discipline */}
+                <section className="space-y-2">
+                  {needsLineLogin ? (
+                    <button
+                      type="button"
+                      onClick={liffEnv.login}
+                      className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#6EC29C] py-3.5 text-sm font-semibold text-[#0B0712] transition hover:opacity-95"
+                    >
+                      <LogIn className="h-4 w-4" /> เข้าสู่ระบบด้วย LINE
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={!liffEnv.ready || Boolean(blockedReason)}
+                      onClick={() => void room.connect()}
+                      className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#D4AF6A] py-3.5 text-sm font-semibold text-[#0B0712] transition hover:bg-[#ECD29E] disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      <Phone className="h-4 w-4" />
+                      {!meStatus
+                        ? `โทรสนทนากับ${activeTeller.name}`
+                        : !meStatus.isBetaAllowed
+                          ? "รอแอดมินเปิดสิทธิ์"
+                          : meStatus.quota.exhausted
+                            ? "รอบดูดวงวันนี้ครบแล้ว"
+                            : `โทรสนทนากับ${activeTeller.name}`}
+                    </button>
+                  )}
+
+                  <p className="text-center text-xs text-[#B0A2C6]">
+                    {activeTeller.discipline === "palmistry"
+                      ? "ในสายให้กดปุ่มไมค์ค้างไว้ขณะพูด คุยเสร็จแล้วคำออยจะให้สแกนฝ่ามือกลางสายค่ะ"
+                      : `ในสายให้กดปุ่มไมค์ค้างไว้ขณะพูด ปล่อยนิ้วเพื่อส่งให้${activeTeller.shortName}ฟังค่ะ`}
+                  </p>
+                </section>
+
+                {/* Secondary Silent Entry (symmetric for Palmistry & Tarot) */}
+                <section className="border-t border-[#2E2245] pt-4">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRoomMode(
+                        activeTeller.discipline === "palmistry" ? "palm" : "text"
+                      )
+                    }
+                    className="flex w-full items-center justify-between gap-3 rounded-2xl border border-[#2E2245] bg-[#140E20] px-4 py-3.5 text-left transition hover:border-[#D4AF6A]/60"
+                  >
+                    <div className="flex min-w-0 items-start gap-3">
+                      {activeTeller.discipline === "palmistry" ? (
+                        <Hand className="mt-0.5 h-4 w-4 shrink-0 text-[#ECD29E]" />
+                      ) : (
+                        <BookOpen className="mt-0.5 h-4 w-4 shrink-0 text-[#ECD29E]" />
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-[#F5F0FA]">
+                          {activeTeller.discipline === "palmistry"
+                            ? "ดูลายมือแบบไม่โทร"
+                            : "เปิดไพ่แบบพิมพ์ถาม"}
+                        </div>
+                        <div className="mt-0.5 text-[11px] leading-snug text-[#B0A2C6]">
+                          {activeTeller.discipline === "palmistry"
+                            ? "สแกนฝ่ามือ & พิมพ์ถามคำออยต่อได้ 3 ครั้ง"
+                            : "เลือกไพ่ 1–10 ใบ อ่านคำทำนายละเอียดและถามต่อยอดได้"}
+                        </div>
+                      </div>
+                    </div>
+                    <ChevronRight className="h-4 w-4 shrink-0 text-[#B0A2C6]" />
+                  </button>
+                </section>
+
+                {/* Post-Call Notice */}
+                {room.disconnectNotice && (
+                  <div className="rounded-2xl border border-[#433263] bg-[#140E20] p-3.5 text-left text-xs text-[#F5F0FA]">
+                    <div className="flex items-start gap-2.5">
+                      <Moon className="mt-0.5 h-4 w-4 shrink-0 text-[#ECD29E]" />
+                      <div className="flex-1 space-y-2.5">
+                        <p className="leading-relaxed">{room.disconnectNotice}</p>
+                        <div className="flex flex-wrap gap-2">
+                          {activeTeller.discipline === "tarot" ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                room.clearDisconnectNotice();
+                                setRoomMode("text");
+                              }}
+                              className="rounded-xl bg-[#D4AF6A] px-3 py-1.5 text-[11px] font-semibold text-[#0B0712] transition hover:bg-[#ECD29E]"
+                            >
+                              เปิดไพ่แบบพิมพ์ถามต่อ
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                room.clearDisconnectNotice();
+                                setRoomMode("palm");
+                              }}
+                              className="rounded-xl bg-[#D4AF6A] px-3 py-1.5 text-[11px] font-semibold text-[#0B0712] transition hover:bg-[#ECD29E]"
+                            >
+                              สแกนดูลายมืออีกครั้ง
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={room.clearDisconnectNotice}
+                            className="rounded-xl border border-[#2E2245] bg-[#1E1530] px-3 py-1.5 text-[11px] font-medium text-[#B0A2C6] transition hover:text-[#F5F0FA]"
+                          >
+                            รับทราบ
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {room.errorInfo && (
+                  <div className="rounded-2xl border border-[#E07A85]/45 bg-[#27131D] p-3.5 text-left text-xs text-[#F5F0FA]">
+                    <div className="flex items-start gap-2.5">
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#E07A85]" />
+                      <div className="space-y-2">
+                        <p className="leading-relaxed">{room.errorInfo.message}</p>
+                        {showIosFallback && (
+                          <div className="space-y-2 border-t border-[#E07A85]/25 pt-2 text-[11px] text-[#B0A2C6]">
+                            <p>
+                              บน iPhone: ตรวจสิทธิ์ไมค์ที่{" "}
+                              <span className="font-semibold text-[#F5F0FA]">
+                                Settings &gt; Privacy &gt; Microphone &gt; LINE
+                              </span>{" "}
+                              หรือกดเปิดใน Safari ด้านล่าง
+                            </p>
+                            <button
+                              type="button"
+                              onClick={liffEnv.openExternalBrowser}
+                              className="inline-flex items-center gap-1.5 rounded-xl bg-[#E07A85] px-3 py-1.5 font-semibold text-[#0B0712]"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" />
+                              เปิดในเบราว์เซอร์ Safari
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : room.palmScanRequest !== null ? (
+              /* State A (Palmistry): Full-Focus In-Call Palm Capture */
+              <InCallPalmBoard
+                scanRequest={room.palmScanRequest}
+                palmResult={room.inCallPalmResult}
+                submitting={room.submittingPalm}
+                scanError={room.palmScanError}
+                tellerName={activeTeller.name}
+                tellerShortName={activeTeller.shortName}
+                onSubmitPalm={(file, side) => void room.submitInCallPalm(file, side)}
+                onCancelScan={room.cancelPalmScan}
+              />
+            ) : room.cardDrawRequest !== null ? (
+              /* State A (Tarot): Full-Focus Card Picker (submit CTA pinned right at bottom thumb zone) */
+              <TarotBoard
+                pinActionsToBottom
+                spread={room.activeSpread}
+                question={room.cardDrawRequest.question}
+                submitting={room.submittingCards}
+                revealedCards={null}
+                tellerName={activeTeller.name}
+                tellerShortName={activeTeller.shortName}
+                onSubmit={(picks) => void room.submitCardDraw(picks)}
+                onCancel={room.cancelCardDraw}
+              />
+            ) : room.inCallPalmResult !== null ? (
+              /* State C (Palmistry): Annotated Palm + Live Reading */
+              <div className="relative flex flex-1 min-h-0 flex-col">
+                <div
+                  ref={voiceScrollRef}
+                  onScroll={handleVoiceScroll}
+                  className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain pb-4"
+                >
+                  <InCallPalmBoard
+                    scanRequest={null}
+                    palmResult={room.inCallPalmResult}
+                    submitting={false}
+                    scanError={null}
+                    tellerName={activeTeller.name}
+                    tellerShortName={activeTeller.shortName}
+                    onSubmitPalm={(file, side) => void room.submitInCallPalm(file, side)}
+                    onCancelScan={room.cancelPalmScan}
+                  />
+
+                  <section className="pt-3.5 text-left">
+                    <div className="mb-2.5 flex items-center gap-1.5 text-xs font-medium text-[#ECD29E]">
+                      <MessageSquare className="h-3.5 w-3.5" />
+                      <span>คำทำนายลายมือจาก{activeTeller.name}</span>
+                    </div>
+                    {renderCallDialogue(`${activeTeller.name}กำลังอ่านเส้นลายมือสักครู่นะคะ...`)}
+                  </section>
+                </div>
+
+                {userScrolledUp && room.transcripts.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={jumpToLatest}
+                    className="absolute right-0 bottom-3 z-10 inline-flex items-center gap-1.5 rounded-full border border-[#D4AF6A]/65 bg-[#140E20]/95 px-3 py-1.5 text-xs font-medium text-[#ECD29E] shadow-lg transition hover:border-[#D4AF6A]"
+                  >
+                    <ArrowDown className="h-3.5 w-3.5" />
+                    คำทำนายล่าสุด
+                  </button>
+                )}
+              </div>
+            ) : room.revealedCards && room.revealedCards.length > 0 ? (
+              /* State C: Revealed Cards + Live Reading (Single Unified Scroll + Smart Auto-Scroll) */
+              <div className="relative flex flex-1 min-h-0 flex-col">
+                <div
+                  ref={voiceScrollRef}
+                  onScroll={handleVoiceScroll}
+                  className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain pb-4"
+                >
+                  <TarotBoard
+                    pinActionsToBottom
+                    spread={room.activeSpread}
+                    question=""
+                    submitting={room.submittingCards}
+                    revealedCards={room.revealedCards}
+                    tellerName={activeTeller.name}
+                    tellerShortName={activeTeller.shortName}
+                    onSubmit={(picks) => void room.submitCardDraw(picks)}
+                  />
+
+                  <section className="pt-3.5 text-left">
+                    <div className="mb-2.5 flex items-center gap-1.5 text-xs font-medium text-[#ECD29E]">
+                      <MessageSquare className="h-3.5 w-3.5" />
+                      <span>คำทำนายจาก{activeTeller.name}</span>
+                    </div>
+                    {renderCallDialogue(`${activeTeller.name}กำลังพิจารณาหน้าไพ่สักครู่นะคะ...`)}
+                  </section>
+                </div>
+
+                {userScrolledUp && room.transcripts.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={jumpToLatest}
+                    className="absolute right-0 bottom-3 z-10 inline-flex items-center gap-1.5 rounded-full border border-[#D4AF6A]/65 bg-[#140E20]/95 px-3 py-1.5 text-xs font-medium text-[#ECD29E] shadow-lg transition hover:border-[#D4AF6A]"
+                  >
+                    <ArrowDown className="h-3.5 w-3.5" />
+                    คำทำนายล่าสุด
+                  </button>
+                )}
+              </div>
+            ) : (
+              /* State B: Active Voice Chat (Fixed Option C Avatar + Single Scroll Chat) */
+              <div className="flex flex-1 min-h-0 flex-col">
+                <div className="flex shrink-0 flex-col items-center pt-2.5 pb-2.5 text-center">
+                  <TalkingAvatar
+                    size="lg"
+                    avatarUrl={activeTeller.avatarUrl}
+                    name={activeTeller.name}
+                    aiSpeaking={room.aiSpeaking}
+                    aiThinking={room.aiThinking}
+                    aiLevel={room.aiLevel}
+                    pttActive={room.pttActive}
+                    micLevel={room.micLevel}
+                    status={room.status}
+                  />
+
+                  <p className="font-display mt-2.5 text-base font-medium text-[#F5F0FA]">
+                    {statusText}
+                  </p>
+
+                  {room.status === "connected" &&
+                    room.aiThinking &&
+                    !room.aiSpeaking && (
+                      <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-full border border-[#B8A3E3]/45 bg-[#1E1530] px-3 py-1 text-[11px] font-medium text-[#B8A3E3]">
+                        <span className="h-2 w-2 animate-pulse rounded-full bg-[#B8A3E3]" />
+                        {activeTeller.shortName}กำลังเรียบเรียงคำตอบ...
+                      </div>
+                    )}
+                </div>
+
+                <div className="relative flex-1 min-h-0 border-t border-[#2E2245]/75">
+                  <div
+                    ref={voiceScrollRef}
+                    onScroll={handleVoiceScroll}
+                    className="h-full overflow-y-auto overscroll-y-contain py-3 text-left text-[15px] leading-relaxed"
+                  >
+                    <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-[#ECD29E]">
+                      <MessageSquare className="h-3.5 w-3.5" />
+                      <span>บทสนทนากับ{activeTeller.name}</span>
+                    </div>
+
+                    {renderCallDialogue(`กดปุ่มไมค์ด้านล่างค้างไว้เพื่อพูดถาม${activeTeller.shortName}ได้เลยค่ะ`)}
+                  </div>
+
+                  {userScrolledUp && room.transcripts.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={jumpToLatest}
+                      className="absolute right-0 bottom-3 z-10 inline-flex items-center gap-1.5 rounded-full border border-[#D4AF6A]/65 bg-[#140E20]/95 px-3 py-1.5 text-xs font-medium text-[#ECD29E] shadow-lg transition hover:border-[#D4AF6A]"
+                    >
+                      <ArrowDown className="h-3.5 w-3.5" />
+                      ข้อความล่าสุด
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </main>
+
+          {/* Locked-Height Voice Call Controls Footer (hidden while full-focus Card Picker or Palm Scanner owns the bottom zone) */}
+          {room.status !== "idle" && !room.cardDrawRequest && !room.palmScanRequest && (
+            <footer className="z-10 -mx-4 shrink-0 border-t border-[#2E2245] bg-[#0B0712] px-4 pt-2.5 pb-[max(0.85rem,env(safe-area-inset-bottom))] shadow-[0_-10px_28px_rgba(0,0,0,0.72)]">
+              {room.status === "connected" ? (
+                <HoldToSpeakButton
+                  disabled={false}
+                  pttActive={room.pttActive}
+                  micLevel={room.micLevel}
+                  aiSpeaking={room.aiSpeaking}
+                  holdHint={room.holdHint}
+                  showCardButton
+                  actionIcon={
+                    activeTeller.discipline === "palmistry" || room.isPalmVoiceCall
+                      ? "palm"
+                      : "cards"
+                  }
+                  cardButtonLabel={
+                    activeTeller.discipline === "palmistry" || room.isPalmVoiceCall
+                      ? room.inCallPalmResult
+                        ? "สแกนใหม่"
+                        : "สแกนมือ"
+                      : room.revealedCards
+                        ? "เปิดไพ่เพิ่ม"
+                        : "เปิดไพ่"
+                  }
+                  onHoldStart={room.startHoldToSpeak}
+                  onHoldEnd={room.endHoldToSpeak}
+                  onHangup={() => room.disconnect("completed")}
+                  onOpenCards={() => {
+                    if (
+                      activeTeller.discipline === "palmistry" ||
+                      room.isPalmVoiceCall
+                    ) {
+                      room.openManualPalmScan();
+                    } else {
+                      room.openManualCardDraw("3_cards");
+                    }
+                  }}
+                />
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => room.disconnect("aborted")}
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl border border-[#2E2245] bg-[#140E20] py-3.5 text-sm font-medium text-[#F5F0FA] transition hover:border-[#E07A85]"
+                >
+                  <PhoneOff className="h-4 w-4 text-[#E07A85]" /> ยกเลิก / กลับหน้าหลัก
+                </button>
+              )}
+
+              {isDebugMode && (
+                <div className="mt-2.5 rounded-xl border border-[#2E2245] bg-[#140E20]">
+                  <button
+                    type="button"
+                    onClick={() => setLogsOpen((v) => !v)}
+                    className="flex w-full items-center justify-between px-3 py-2 text-xs text-[#B0A2C6]"
+                  >
+                    <span className="tabular-nums">บันทึกสถานะ ({room.logs.length})</span>
+                    {logsOpen ? (
+                      <ChevronUp className="h-4 w-4" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4" />
+                    )}
+                  </button>
+                  {logsOpen && (
+                    <div className="max-h-36 overflow-y-auto border-t border-[#2E2245] px-3 py-2 font-mono text-[11px] text-[#F5F0FA]">
+                      {room.logs.length === 0 ? (
+                        <div className="text-[#B0A2C6]">ยังไม่มีบันทึกเหตุการณ์</div>
+                      ) : (
+                        room.logs.map((line, idx) => (
+                          <div key={idx} className="truncate py-0.5">
+                            {line}
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </footer>
+          )}
+        </>
+      )}
+
+      {/* Clean Mobile Bottom Tab Bar (hidden while voice call, reading, or post-call summary is active) */}
+      {!isBusy && !(activeTab === "room" && roomMode === "voice" && room.lastEndedSessionId) && (
+        <nav
+          aria-label="เมนูหลัก"
+          className="sticky bottom-0 z-20 -mx-5 mt-auto border-t border-[#2E2245] bg-[#0B0712] px-4 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-10px_28px_rgba(0,0,0,0.72)]"
+        >
+          <div className={`grid gap-1 ${isAdmin ? "grid-cols-3" : "grid-cols-2"}`}>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab("room");
+              }}
+              className={`flex flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium transition ${
+                activeTab === "room"
+                  ? "text-[#ECD29E]"
+                  : "text-[#B0A2C6] hover:text-[#F5F0FA]"
+              }`}
+            >
+              <Moon className="h-4 w-4" />
+              <span>ดูดวง</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("history")}
+              className={`flex flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium transition ${
+                activeTab === "history"
+                  ? "text-[#ECD29E]"
+                  : "text-[#B0A2C6] hover:text-[#F5F0FA]"
+              }`}
+            >
+              <History className="h-4 w-4" />
+              <span>สมุดบันทึกดวง</span>
+            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setActiveTab("admin")}
+                className={`flex flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium transition ${
+                  activeTab === "admin"
+                    ? "text-[#ECD29E]"
+                    : "text-[#B0A2C6] hover:text-[#F5F0FA]"
+                }`}
+              >
+                <Shield className="h-4 w-4" />
+                <span>จัดการระบบ</span>
+              </button>
+            )}
+          </div>
+        </nav>
+      )}
+      <MysticLoadingOverlay
+        open={
+          room.status === "connecting" ||
+          room.submittingCards ||
+          room.submittingPalm ||
+          room.finalizingCall
+        }
+        variant={
+          room.submittingPalm
+            ? "palmistry"
+            : room.submittingCards
+              ? "tarot"
+              : "cosmic"
+        }
+        stages={
+          room.status === "connecting"
+            ? [
+                "กำลังเตรียมไมโครโฟนและห้องสนทนา...",
+                `กำลังเชื่อมต่อสายกับ${activeTeller.name}...`
+              ]
+            : room.submittingPalm
+              ? [
+                  "กำลังตรวจจับร่องลายมือและส่งให้คำออยอ่าน...",
+                  `กำลังวิเคราะห์ 6 เส้นสำคัญบนฝ่ามือให้${activeTeller.shortName}...`
+                ]
+              : room.submittingCards
+                ? [
+                    "กำลังบันทึกหน้าไพ่ที่คุณเลือก...",
+                    `กำลังส่งหน้าไพ่ให้${activeTeller.name}ทำนาย...`
+                  ]
+                : [
+                    "กำลังสรุปคำทำนายจากรอบสนทนา...",
+                    "กำลังสร้างการ์ดสรุปสวยๆ ให้คุณ..."
+                  ]
+        }
+      />
+      <ProfileOnboardingModal
+        open={Boolean(
+          liffEnv.idToken &&
+            meStatus &&
+            meStatus.isBetaAllowed &&
+            activeTab !== "admin" &&
+            room.status === "idle" &&
+            !textSessionActive &&
+            !palmSessionActive &&
+            (!meStatus.user?.nickname?.trim() || !meStatus.user?.birth_date?.trim())
+        )}
+        idToken={liffEnv.idToken ?? ""}
+        initialNickname={meStatus?.user?.nickname}
+        initialBirthDate={meStatus?.user?.birth_date}
+        onCompleted={(updatedUser) => {
+          setMeStatus((prev) => (prev ? { ...prev, user: updatedUser } : prev));
+          refreshMeStatus();
+        }}
+      />
+    </div>
+  );
+}
+
+export default App;

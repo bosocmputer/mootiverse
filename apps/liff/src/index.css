@@ -1,0 +1,330 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+  --sanctuary-ground: #0b0712;
+  --sanctuary-surface: #140e20;
+  --sanctuary-elevated: #1e1530;
+  --sanctuary-border: #2e2245;
+  --sanctuary-border-soft: #433263;
+  --sanctuary-gold: #d4af6a;
+  --sanctuary-gold-bright: #ecd29e;
+  --sanctuary-lavender: #b8a3e3;
+  --sanctuary-ivory: #f5f0fa;
+  --sanctuary-sand: #b0a2c6;
+  --sanctuary-sage: #6ec29c;
+  --sanctuary-rose: #e07a85;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+  overscroll-behavior: none;
+}
+
+body {
+  background-color: var(--sanctuary-ground);
+  background-image:
+    radial-gradient(
+      ellipse 90% 45% at 50% -10%,
+      rgba(116, 74, 168, 0.2),
+      transparent 72%
+    ),
+    radial-gradient(
+      ellipse 60% 35% at 85% 8%,
+      rgba(212, 175, 106, 0.09),
+      transparent 68%
+    );
+  background-repeat: no-repeat;
+  color: var(--sanctuary-ivory);
+  font-family: "Anuphan", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  caret-color: var(--sanctuary-gold-bright);
+}
+
+.font-display {
+  font-family: "Maitree", "Anuphan", serif;
+  letter-spacing: -0.015em;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+::selection {
+  background-color: rgba(184, 163, 227, 0.28);
+  color: var(--sanctuary-ivory);
+}
+
+:focus-visible {
+  outline: 2px solid var(--sanctuary-gold-bright);
+  outline-offset: 2px;
+}
+
+input[type="date"] {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #2e2245 transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: #2e2245;
+  border-radius: 9999px;
+}
+
+/* Horizontal Swipeable Tarot Fan */
+.tarot-fan-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.tarot-fan-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* Unified 2-Pass Mystic Riffle Shuffle Keyframes */
+@keyframes tarotSplitRiffle {
+  0% {
+    transform: translate3d(0, 0, 0) rotateZ(0deg) rotateY(0deg);
+  }
+  20% {
+    transform: perspective(900px)
+      translate3d(var(--riffle-x, -56px), var(--riffle-y, -12px), 0)
+      rotateZ(var(--riffle-rot, -14deg))
+      rotateY(var(--riffle-ry, -12deg));
+  }
+  42% {
+    transform: translate3d(0, -4px, 0) rotateZ(0deg) rotateY(0deg);
+  }
+  66% {
+    transform: perspective(900px)
+      translate3d(
+        calc(var(--riffle-x, -56px) * -0.82),
+        calc(var(--riffle-y, -12px) * 1.1),
+        0
+      )
+      rotateZ(calc(var(--riffle-rot, -14deg) * -0.75))
+      rotateY(calc(var(--riffle-ry, -12deg) * -0.9));
+  }
+  88% {
+    transform: translate3d(0, -6px, 0) rotateZ(0deg) rotateY(0deg);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) rotateZ(0deg) rotateY(0deg);
+  }
+}
+
+.tarot-split-riffle {
+  animation: tarotSplitRiffle 1140ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.tarot-loading-shuffle {
+  animation: tarotSplitRiffle 1.45s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@keyframes tarotMysticAura {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scale(1.06);
+  }
+}
+
+.tarot-mystic-aura {
+  animation: tarotMysticAura 1.4s ease-in-out infinite;
+}
+
+.tarot-picked-glow {
+  box-shadow:
+    0 14px 32px -6px rgba(212, 175, 106, 0.55),
+    0 0 18px rgba(236, 210, 158, 0.35);
+}
+
+.tarot-reveal-glow {
+  box-shadow: 0 14px 34px -8px rgba(212, 175, 106, 0.45);
+}
+
+.tarot-reveal-glow-rev {
+  box-shadow: 0 14px 34px -8px rgba(224, 122, 133, 0.4);
+}
+
+@keyframes mysticOrbitSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes mysticOrbitSpinReverse {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes mysticCardFloat {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+.mystic-orbit-spin {
+  animation: mysticOrbitSpin 10s linear infinite;
+}
+
+.mystic-orbit-spin-rev {
+  animation: mysticOrbitSpinReverse 7s linear infinite;
+}
+
+.mystic-card-float {
+  animation: mysticCardFloat 2.4s ease-in-out infinite;
+}
+
+@keyframes palmScanSweep {
+  0%,
+  100% {
+    transform: translateY(-24px);
+    opacity: 0.25;
+  }
+  50% {
+    transform: translateY(24px);
+    opacity: 0.95;
+  }
+}
+
+.palm-scan-sweep {
+  animation: palmScanSweep 2.2s ease-in-out infinite;
+}
+
+@keyframes mysticPulseRing {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.95);
+  }
+  50% {
+    opacity: 0.85;
+    transform: scale(1.04);
+  }
+}
+
+.mystic-pulse-ring {
+  animation: mysticPulseRing 2.6s ease-in-out infinite;
+}
+
+/* 3D Tarot Card Flip */
+.tarot-perspective {
+  perspective: 1100px;
+}
+
+.tarot-flip-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transition: transform 820ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.tarot-flip-inner.is-flipped {
+  transform: rotateY(180deg);
+}
+
+.tarot-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  border-radius: 0.75rem;
+  overflow: hidden;
+}
+
+.tarot-face-front {
+  transform: rotateY(180deg);
+}
+
+/* Specular gold sheen sweep across flipped card */
+@keyframes tarotGoldSheen {
+  0% {
+    transform: translate3d(-120%, -20%, 0) rotate(24deg);
+    opacity: 0;
+  }
+  30% {
+    opacity: 0.55;
+  }
+  100% {
+    transform: translate3d(140%, 20%, 0) rotate(24deg);
+    opacity: 0;
+  }
+}
+
+.tarot-sheen::after {
+  content: "";
+  position: absolute;
+  inset: -30%;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(236, 210, 158, 0.38) 50%,
+    transparent 100%
+  );
+  transform: translate3d(-120%, -20%, 0) rotate(24deg);
+  opacity: 0;
+}
+
+.is-flipped .tarot-sheen::after {
+  animation: tarotGoldSheen 900ms cubic-bezier(0.16, 1, 0.3, 1) 260ms 1 both;
+}
+
+.hold-mic-btn {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tarot-flip-inner {
+    transition-duration: 150ms;
+  }
+  .tarot-split-riffle,
+  .tarot-loading-shuffle,
+  .palm-scan-sweep,
+  .mystic-pulse-ring,
+  .mystic-orbit-spin,
+  .mystic-orbit-spin-rev,
+  .is-flipped .tarot-sheen::after {
+    animation: none;
+  }
+}

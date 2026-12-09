@@ -1,0 +1,1164 @@
+import { GoogleGenAI, ThinkingLevel } from "@google/genai";
+import { getPool } from "../db/pool.js";
+import { env } from "../env.js";
+import { getAppSettings } from "./admin.js";
+import { computeThaiAstrology } from "./astrology.js";
+
+export type StyleTone = "warm_gentle" | "balanced" | "direct_candid";
+export type StyleDetailLevel = "concise" | "balanced" | "detailed";
+
+export interface ActiveTopicItem {
+  key: string;
+  summary: string;
+  updatedAt: string;
+}
+
+export interface LifeChapterItem {
+  period: string;
+  summary: string;
+}
+
+export interface UserStylePreferences {
+  tone?: StyleTone;
+  detailLevel?: StyleDetailLevel;
+  focusBias?: string | null;
+  avoidNotes?: string | null;
+  source?: "auto" | "user";
+  confidence?: number;
+  updatedAt?: string;
+}
+
+export interface UserMemoryState {
+  coreProfile: Record<string, string>;
+  activeTopics: ActiveTopicItem[];
+  lifeChapters: LifeChapterItem[];
+  stylePreferences: UserStylePreferences;
+}
+
+export interface UserRecord {
+  line_user_id: string;
+  nickname: string | null;
+  birth_date: string | null;
+  profile_summary: Record<string, unknown>;
+  is_beta_allowed: boolean;
+  memory_state?: UserMemoryState | Record<string, unknown> | null;
+  memory_version?: number;
+  sessions_since_compaction?: number;
+  last_compacted_at?: string | null;
+  memory_opt_out?: boolean;
+}
+
+export interface ChatLogRow {
+  role: "user" | "assistant";
+  content: string;
+  created_at: string;
+}
+
+export interface FortuneTellerPrompts {
+  id: string;
+  name: string;
+  chat_system_prompt: string;
+  voice_system_prompt: string;
+  voice_id: string | null;
+  avatar_url: string | null;
+}
+
+const CORE_PROFILE_KEYS = [
+  "job",
+  "relationship",
+  "family",
+  "personality",
+  "interest",
+  "goal"
+] as const;
+
+const ACTIVE_TOPIC_KEYS = [
+  "current_concern",
+  "job",
+  "love",
+  "finance",
+  "health",
+  "family",
+  "interest"
+] as const;
+
+const CORE_PROFILE_KEY_SET = new Set<string>(CORE_PROFILE_KEYS);
+const ACTIVE_TOPIC_KEY_SET = new Set<string>(ACTIVE_TOPIC_KEYS);
+
+const KEY_ALIASES: Record<string, string> = {
+  occupation: "job",
+  career_dilemma: "job",
+  work: "job",
+  career: "job",
+  relationship_status: "relationship",
+  partner: "love",
+  romance: "love",
+  money: "finance",
+  wealth: "finance",
+  concern: "current_concern"
+};
+
+const ACTIVE_TOPIC_ONLY_LEGACY_KEYS = new Set<string>([
+  "current_concern",
+  "career_dilemma",
+  "love",
+  "partner",
+  "romance",
+  "finance",
+  "money",
+  "wealth",
+  "health",
+  "concern"
+]);
+
+const MAX_ACTIVE_TOPIC_AGE_DAYS = 75;
+const BANGKOK_OFFSET_MS = 7 * 60 * 60 * 1000;
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+const CORE_LABELS_TH: Record<string, string> = {
+  job: "การงาน/อาชีพ",
+  relationship: "สถานะความสัมพันธ์",
+  family: "ครอบครัว",
+  personality: "บุคลิก/นิสัย",
+  interest: "ความสนใจ",
+  goal: "เป้าหมาย"
+};
+
+const TOPIC_LABELS_TH: Record<string, string> = {
+  current_concern: "เรื่องที่กังวลตอนนี้",
+  job: "การงาน",
+  love: "ความรัก",
+  finance: "การเงิน",
+  health: "สุขภาพ",
+  family: "ครอบครัว",
+  interest: "ความสนใจ"
+};
+
+const THAI_SHORT_MONTHS = [
+  "ม.ค.",
+  "ก.พ.",
+  "มี.ค.",
+  "เม.ย.",
+  "พ.ค.",
+  "มิ.ย.",
+  "ก.ค.",
+  "ส.ค.",
+  "ก.ย.",
+  "ต.ค.",
+  "พ.ย.",
+  "ธ.ค."
+] as const;
+
+function isPlainObject(val: unknown): val is Record<string, unknown> {
+  return typeof val === "object" && val !== null && !Array.isArray(val);
+}
+
+export function getBangkokDateIso(date = new Date()): string {
+  const bkk = new Date(date.getTime() + BANGKOK_OFFSET_MS);
+  return bkk.toISOString().slice(0, 10);
+}
+
+function parseIsoDateUtcMs(dateStr: string): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const ms = Date.UTC(year, month - 1, day);
+  const dt = new Date(ms);
+  if (
+    dt.getUTCFullYear() !== year ||
+    dt.getUTCMonth() !== month - 1 ||
+    dt.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return ms;
+}
+
+function normalizeDateIso(rawDate: unknown, fallbackIso: string): string {
+  if (typeof rawDate !== "string") return fallbackIso;
+  const trimmed = rawDate.trim();
+  const prefix = trimmed.slice(0, 10);
+  return parseIsoDateUtcMs(prefix) !== null ? prefix : fallbackIso;
+}
+
+function formatShortThaiDate(dateIso: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateIso);
+  if (!match) return dateIso;
+  const monthIdx = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const monthLabel = THAI_SHORT_MONTHS[monthIdx];
+  return monthLabel ? `${day} ${monthLabel}` : dateIso;
+}
+
+function canonicalMemoryKey(rawKey: string): string {
+  const cleaned = rawKey.trim().toLowerCase();
+  return KEY_ALIASES[cleaned] ?? cleaned;
+}
+
+function normalizeStylePreferences(raw: unknown): UserStylePreferences {
+  if (!isPlainObject(raw)) return {};
+  const out: UserStylePreferences = {};
+
+  if (
+    raw.tone === "warm_gentle" ||
+    raw.tone === "balanced" ||
+    raw.tone === "direct_candid"
+  ) {
+    out.tone = raw.tone;
+  }
+
+  if (
+    raw.detailLevel === "concise" ||
+    raw.detailLevel === "balanced" ||
+    raw.detailLevel === "detailed"
+  ) {
+    out.detailLevel = raw.detailLevel;
+  }
+
+  if (raw.focusBias === null) {
+    out.focusBias = null;
+  } else if (typeof raw.focusBias === "string") {
+    const clean = raw.focusBias.trim().slice(0, 80);
+    if (clean) out.focusBias = clean;
+  }
+
+  if (raw.avoidNotes === null) {
+    out.avoidNotes = null;
+  } else if (typeof raw.avoidNotes === "string") {
+    const clean = raw.avoidNotes.trim().slice(0, 100);
+    if (clean) out.avoidNotes = clean;
+  }
+
+  if (raw.source === "auto" || raw.source === "user") {
+    out.source = raw.source;
+  }
+
+  if (typeof raw.confidence === "number" && Number.isFinite(raw.confidence)) {
+    const clamped = Math.max(0, Math.min(1, raw.confidence));
+    out.confidence = Math.round(clamped * 100) / 100;
+  }
+
+  if (typeof raw.updatedAt === "string" && raw.updatedAt.trim().length > 0) {
+    out.updatedAt = raw.updatedAt.trim().slice(0, 40);
+  }
+
+  return out;
+}
+
+function hasAnyStructuredEntries(raw: Record<string, unknown>): boolean {
+  if (isPlainObject(raw.coreProfile) && Object.keys(raw.coreProfile).length > 0) {
+    return true;
+  }
+  if (Array.isArray(raw.activeTopics) && raw.activeTopics.length > 0) {
+    return true;
+  }
+  if (Array.isArray(raw.lifeChapters) && raw.lifeChapters.length > 0) {
+    return true;
+  }
+  if (
+    isPlainObject(raw.stylePreferences) &&
+    Object.keys(raw.stylePreferences).length > 0
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function normalizeMemoryState(
+  rawState: unknown,
+  legacyProfileSummary?: Record<string, unknown> | null
+): UserMemoryState {
+  const todayBangkok = getBangkokDateIso();
+  const todayMs = parseIsoDateUtcMs(todayBangkok) ?? Date.now();
+
+  const rawObj = isPlainObject(rawState) ? rawState : {};
+  const shouldHydrateFromLegacy =
+    Object.keys(rawObj).length === 0 || !hasAnyStructuredEntries(rawObj);
+
+  const coreProfile: Record<string, string> = {};
+  const topicMap = new Map<string, ActiveTopicItem>();
+  const lifeChapters: LifeChapterItem[] = [];
+  let stylePreferences: UserStylePreferences = {};
+
+  if (shouldHydrateFromLegacy && isPlainObject(legacyProfileSummary)) {
+    for (const [rawKey, rawVal] of Object.entries(legacyProfileSummary)) {
+      if (typeof rawVal !== "string") continue;
+      const cleanVal = rawVal.trim();
+      if (!cleanVal) continue;
+      const lowerRawKey = rawKey.trim().toLowerCase();
+      const canonical = canonicalMemoryKey(lowerRawKey);
+
+      if (ACTIVE_TOPIC_ONLY_LEGACY_KEYS.has(lowerRawKey)) {
+        if (ACTIVE_TOPIC_KEY_SET.has(canonical)) {
+          topicMap.set(canonical, {
+            key: canonical,
+            summary: cleanVal.slice(0, 140),
+            updatedAt: todayBangkok
+          });
+        }
+      } else if (CORE_PROFILE_KEY_SET.has(canonical)) {
+        if (Object.keys(coreProfile).length < 6) {
+          coreProfile[canonical] = cleanVal.slice(0, 120);
+        }
+      } else if (ACTIVE_TOPIC_KEY_SET.has(canonical)) {
+        topicMap.set(canonical, {
+          key: canonical,
+          summary: cleanVal.slice(0, 140),
+          updatedAt: todayBangkok
+        });
+      }
+    }
+  } else {
+    if (isPlainObject(rawObj.coreProfile)) {
+      for (const [rawKey, rawVal] of Object.entries(rawObj.coreProfile)) {
+        if (typeof rawVal !== "string") continue;
+        const cleanVal = rawVal.trim().slice(0, 120);
+        if (!cleanVal) continue;
+        const canonical = canonicalMemoryKey(rawKey);
+        if (!CORE_PROFILE_KEY_SET.has(canonical)) continue;
+        if (!(canonical in coreProfile) && Object.keys(coreProfile).length >= 6) {
+          continue;
+        }
+        coreProfile[canonical] = cleanVal;
+      }
+    }
+
+    if (Array.isArray(rawObj.activeTopics)) {
+      for (const item of rawObj.activeTopics) {
+        if (!isPlainObject(item)) continue;
+        if (typeof item.key !== "string" || typeof item.summary !== "string") {
+          continue;
+        }
+        const canonical = canonicalMemoryKey(item.key);
+        if (!ACTIVE_TOPIC_KEY_SET.has(canonical)) continue;
+        const summary = item.summary.trim().slice(0, 140);
+        if (!summary) continue;
+
+        const updatedAt = normalizeDateIso(item.updatedAt, todayBangkok);
+        const itemMs = parseIsoDateUtcMs(updatedAt);
+        if (itemMs === null) continue;
+        if ((todayMs - itemMs) / MS_PER_DAY > MAX_ACTIVE_TOPIC_AGE_DAYS) {
+          continue;
+        }
+
+        const existing = topicMap.get(canonical);
+        if (!existing || updatedAt >= existing.updatedAt) {
+          topicMap.set(canonical, {
+            key: canonical,
+            summary,
+            updatedAt
+          });
+        }
+      }
+    }
+
+    if (Array.isArray(rawObj.lifeChapters)) {
+      for (const item of rawObj.lifeChapters) {
+        if (!isPlainObject(item)) continue;
+        if (typeof item.period !== "string" || typeof item.summary !== "string") {
+          continue;
+        }
+        const period = item.period.trim().slice(0, 24);
+        const summary = item.summary.trim().slice(0, 120);
+        if (!period || !summary) continue;
+        lifeChapters.push({ period, summary });
+        if (lifeChapters.length >= 5) break;
+      }
+    }
+
+    stylePreferences = normalizeStylePreferences(rawObj.stylePreferences);
+  }
+
+  const activeTopics = Array.from(topicMap.values())
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, 5);
+
+  return {
+    coreProfile,
+    activeTopics,
+    lifeChapters,
+    stylePreferences
+  };
+}
+
+export function buildLegacyFlatSummary(
+  state: UserMemoryState
+): Record<string, string> {
+  const flat: Record<string, string> = {};
+  for (const [k, v] of Object.entries(state.coreProfile)) {
+    if (v.trim()) {
+      flat[k] = v.trim();
+    }
+  }
+  for (const topic of state.activeTopics) {
+    const summary = topic.summary.trim();
+    if (!summary) continue;
+    if (flat[topic.key] && flat[topic.key] !== summary) {
+      flat[topic.key] = `${flat[topic.key]} (${summary})`.slice(0, 140);
+    } else {
+      flat[topic.key] = summary;
+    }
+  }
+  return flat;
+}
+
+function formatStylePreferencesLines(style: UserStylePreferences): string[] {
+  const lines: string[] = [];
+
+  if (style.tone === "warm_gentle") {
+    lines.push("- น้ำเสียง: อบอุ่น อ่อนโยน ให้กำลังใจ");
+  } else if (style.tone === "balanced") {
+    lines.push("- น้ำเสียง: สมดุล เป็นกันเอง");
+  } else if (style.tone === "direct_candid") {
+    lines.push("- น้ำเสียง: ตรงไปตรงมา ชัดเจน ไม่อ้อมค้อม");
+  }
+
+  if (style.detailLevel === "concise") {
+    lines.push("- ความยาว: กระชับ ตรงประเด็น ไม่เยิ่นเย้อ");
+  } else if (style.detailLevel === "balanced") {
+    lines.push("- ความยาว: พอดีๆ อ่านหรือฟังสบาย");
+  } else if (style.detailLevel === "detailed") {
+    lines.push("- ความยาว: ละเอียด เจาะลึกและขยายความชัด");
+  }
+
+  if (typeof style.focusBias === "string" && style.focusBias.trim()) {
+    lines.push(`- แนวที่ชอบ: ${style.focusBias.trim()}`);
+  }
+
+  if (typeof style.avoidNotes === "string" && style.avoidNotes.trim()) {
+    lines.push(`- สิ่งที่ควรเลี่ยง: ${style.avoidNotes.trim()}`);
+  }
+
+  return lines;
+}
+
+function appendSectionWithBudget(
+  chunks: string[],
+  currentLength: number,
+  maxChars: number,
+  header: string,
+  items: string[]
+): number {
+  if (items.length === 0) return currentLength;
+  const separatorLen = chunks.length > 0 ? 1 : 0;
+  const headerBlock = `${header}\n${items[0]}`;
+  if (currentLength + separatorLen + headerBlock.length > maxChars) {
+    return currentLength;
+  }
+
+  const sectionLines: string[] = [header];
+  let len = currentLength + separatorLen + header.length;
+
+  for (const item of items) {
+    const nextLineLen = 1 + item.length;
+    if (len + nextLineLen > maxChars) {
+      break;
+    }
+    sectionLines.push(item);
+    len += nextLineLen;
+  }
+
+  if (sectionLines.length > 1) {
+    chunks.push(sectionLines.join("\n"));
+    return len;
+  }
+  return currentLength;
+}
+
+export function formatUserMemoryForPrompt(
+  user: UserRecord,
+  options?: {
+    maxChars?: number;
+    includeAstrology?: boolean;
+    includeStyle?: boolean;
+  }
+): string {
+  const maxChars = Math.max(1, options?.maxChars ?? 1200);
+  const includeAstrology = options?.includeAstrology ?? true;
+  const includeStyle = options?.includeStyle ?? true;
+
+  const headerLines: string[] = [];
+  if (user.nickname) {
+    headerLines.push(`ชื่อเล่น: ${user.nickname}`);
+  }
+  if (includeAstrology && user.birth_date) {
+    const astro = computeThaiAstrology(user.birth_date);
+    if (astro) {
+      headerLines.push(
+        `วันเกิด: ${user.birth_date} (${astro.formattedDateTh} · ${astro.label})`,
+        `พระประจำวันเกิด: ${astro.buddhaPostureTh} · แนวทางเสริมบุญ: ${astro.meritSuggestionTh}`
+      );
+    } else {
+      headerLines.push(`วันเกิด: ${user.birth_date}`);
+    }
+  }
+
+  if (user.memory_opt_out === true) {
+    const optOutText =
+      headerLines.length > 0
+        ? headerLines.join("\n")
+        : "ผู้ใช้ปิดการบันทึกความจำส่วนตัว";
+    return optOutText.slice(0, maxChars);
+  }
+
+  const state = normalizeMemoryState(user.memory_state, user.profile_summary);
+  const styleLines = includeStyle
+    ? formatStylePreferencesLines(state.stylePreferences)
+    : [];
+  const topicLines = state.activeTopics.map(
+    (t) =>
+      `- ${TOPIC_LABELS_TH[t.key] ?? t.key} (${formatShortThaiDate(t.updatedAt)}): ${t.summary}`
+  );
+  const coreLines = Object.entries(state.coreProfile).map(
+    ([k, v]) => `- ${CORE_LABELS_TH[k] ?? k}: ${v}`
+  );
+  const chapterLines = state.lifeChapters.map(
+    (c) => `- ${c.period}: ${c.summary}`
+  );
+
+  if (
+    headerLines.length === 0 &&
+    styleLines.length === 0 &&
+    topicLines.length === 0 &&
+    coreLines.length === 0 &&
+    chapterLines.length === 0
+  ) {
+    return "ยังไม่มีข้อมูลความจำเดิมของผู้ใช้".slice(0, maxChars);
+  }
+
+  const chunks: string[] = [];
+  let totalLen = 0;
+
+  if (headerLines.length > 0) {
+    const headerBlock = headerLines.join("\n");
+    if (headerBlock.length <= maxChars) {
+      chunks.push(headerBlock);
+      totalLen = headerBlock.length;
+    } else {
+      return headerBlock.slice(0, maxChars);
+    }
+  }
+
+  totalLen = appendSectionWithBudget(
+    chunks,
+    totalLen,
+    maxChars,
+    "[สไตล์ที่ลูกดวงคนนี้ชอบ]",
+    styleLines
+  );
+  totalLen = appendSectionWithBudget(
+    chunks,
+    totalLen,
+    maxChars,
+    "เรื่องที่กำลังติดตามล่าสุด:",
+    topicLines
+  );
+  totalLen = appendSectionWithBudget(
+    chunks,
+    totalLen,
+    maxChars,
+    "ข้อมูลพื้นฐาน:",
+    coreLines
+  );
+  appendSectionWithBudget(
+    chunks,
+    totalLen,
+    maxChars,
+    "บริบทอดีตโดยย่อ:",
+    chapterLines
+  );
+
+  const rendered = chunks.join("\n");
+  return rendered.length <= maxChars ? rendered : rendered.slice(0, maxChars);
+}
+
+export async function ensureUser(lineUserId: string): Promise<UserRecord> {
+  const pool = getPool();
+  const settings = await getAppSettings();
+  await pool.query(
+    `insert into public.users (line_user_id, is_beta_allowed)
+     values ($1, $2)
+     on conflict (line_user_id) do nothing`,
+    [lineUserId, settings.auto_allow_new_users]
+  );
+
+  const res = await pool.query<UserRecord>(
+    `select
+       line_user_id,
+       nickname,
+       birth_date::text as birth_date,
+       profile_summary,
+       is_beta_allowed,
+       memory_state,
+       memory_version,
+       sessions_since_compaction,
+       last_compacted_at::text as last_compacted_at,
+       memory_opt_out
+     from public.users
+     where line_user_id = $1`,
+    [lineUserId]
+  );
+
+  const row = res.rows[0];
+  if (!row) {
+    throw new Error(`Failed to load or create user ${lineUserId}`);
+  }
+  return row;
+}
+
+export async function getDailyChatCount(lineUserId: string): Promise<number> {
+  const pool = getPool();
+  const res = await pool.query<{ count: number }>(
+    `select count(*)::int as count
+     from public.chat_logs c
+     join public.users u on u.line_user_id = c.user_id
+     where c.user_id = $1
+       and c.role = 'user'
+       and c.created_at >= greatest(
+         (date_trunc('day', now() at time zone 'Asia/Bangkok') at time zone 'Asia/Bangkok'),
+         coalesce(u.quota_reset_at, '-infinity'::timestamptz)
+       )`,
+    [lineUserId]
+  );
+  return res.rows[0]?.count ?? 0;
+}
+
+export async function getRecentChatLogs(
+  lineUserId: string,
+  limit = 12
+): Promise<ChatLogRow[]> {
+  const pool = getPool();
+  const res = await pool.query<ChatLogRow>(
+    `select role, content, created_at::text as created_at
+     from public.chat_logs
+     where user_id = $1
+     order by created_at desc
+     limit $2`,
+    [lineUserId, limit]
+  );
+  return res.rows.reverse();
+}
+
+export async function appendChatTurn(
+  lineUserId: string,
+  userText: string,
+  assistantText: string
+): Promise<void> {
+  const pool = getPool();
+  await pool.query(
+    `insert into public.chat_logs (user_id, role, content)
+     values ($1, 'user', $2), ($1, 'assistant', $3)`,
+    [lineUserId, userText, assistantText]
+  );
+}
+
+export async function getFortuneTellerPrompts(
+  id = "pan"
+): Promise<FortuneTellerPrompts> {
+  const pool = getPool();
+  const res = await pool.query<FortuneTellerPrompts>(
+    `select id, name, chat_system_prompt, voice_system_prompt, voice_id, avatar_url
+     from public.fortune_tellers
+     where id = $1 and is_active = true`,
+    [id]
+  );
+  const row = res.rows[0];
+  if (row) {
+    return row;
+  }
+  if (id !== "pan") {
+    return getFortuneTellerPrompts("pan");
+  }
+  throw new Error(`Active fortune teller '${id}' not found in fortune_tellers table.`);
+}
+
+export interface ExtractedMemory {
+  has_updates?: boolean;
+  nickname?: string | null;
+  birth_date?: string | null;
+  facts?: Record<string, string>;
+}
+
+export async function updateUserProfile(
+  lineUserId: string,
+  patch: { nickname?: string | null; birth_date?: string | null }
+): Promise<{ nickname: string | null; birth_date: string | null }> {
+  const pool = getPool();
+  const hasNickname = patch.nickname !== undefined;
+  const cleanNickname =
+    typeof patch.nickname === "string" && patch.nickname.trim().length > 0
+      ? patch.nickname.trim().slice(0, 40)
+      : null;
+
+  const hasBirthDate = patch.birth_date !== undefined;
+  const cleanBirthDate =
+    typeof patch.birth_date === "string" &&
+    /^\d{4}-\d{2}-\d{2}$/.test(patch.birth_date.trim())
+      ? patch.birth_date.trim()
+      : null;
+
+  const res = await pool.query<{ nickname: string | null; birth_date: string | null }>(
+    `update public.users
+     set
+       nickname = case when $2::boolean then $3 else nickname end,
+       birth_date = case when $4::boolean then $5::date else birth_date end,
+       updated_at = now()
+     where line_user_id = $1
+     returning nickname, birth_date::text as birth_date`,
+    [lineUserId, hasNickname, cleanNickname, hasBirthDate, cleanBirthDate]
+  );
+
+  const row = res.rows[0];
+  if (!row) {
+    throw new Error(`User ${lineUserId} not found`);
+  }
+  return row;
+}
+
+export async function mergeUserMemory(
+  lineUserId: string,
+  parsed: ExtractedMemory
+): Promise<boolean> {
+  const nickname =
+    typeof parsed.nickname === "string" && parsed.nickname.trim().length > 0
+      ? parsed.nickname.trim().slice(0, 40)
+      : null;
+
+  const birthDate =
+    typeof parsed.birth_date === "string" &&
+    /^\d{4}-\d{2}-\d{2}$/.test(parsed.birth_date.trim())
+      ? parsed.birth_date.trim()
+      : null;
+
+  const cleanFacts: Record<string, string> = {};
+  if (parsed.facts && typeof parsed.facts === "object") {
+    for (const [k, v] of Object.entries(parsed.facts)) {
+      if (typeof v === "string" && v.trim().length > 0) {
+        cleanFacts[k.trim().slice(0, 40)] = v.trim().slice(0, 200);
+      }
+    }
+  }
+
+  if (!nickname && !birthDate && Object.keys(cleanFacts).length === 0) {
+    return false;
+  }
+
+  const pool = getPool();
+  const existingRes = await pool.query<{
+    memory_state: unknown;
+    profile_summary: Record<string, unknown> | null;
+    memory_opt_out: boolean;
+  }>(
+    `select memory_state, profile_summary, coalesce(memory_opt_out, false) as memory_opt_out
+     from public.users
+     where line_user_id = $1`,
+    [lineUserId]
+  );
+
+  const existing = existingRes.rows[0];
+  if (!existing || existing.memory_opt_out) {
+    return false;
+  }
+
+  const state = normalizeMemoryState(
+    existing.memory_state,
+    existing.profile_summary
+  );
+  const todayBangkok = getBangkokDateIso();
+
+  for (const [rawKey, rawVal] of Object.entries(cleanFacts)) {
+    const lowerRawKey = rawKey.trim().toLowerCase();
+    const canonical = canonicalMemoryKey(lowerRawKey);
+
+    if (ACTIVE_TOPIC_ONLY_LEGACY_KEYS.has(lowerRawKey)) {
+      if (ACTIVE_TOPIC_KEY_SET.has(canonical)) {
+        const filtered = state.activeTopics.filter((t) => t.key !== canonical);
+        filtered.unshift({
+          key: canonical,
+          summary: rawVal.slice(0, 140),
+          updatedAt: todayBangkok
+        });
+        state.activeTopics = filtered;
+      }
+    } else if (CORE_PROFILE_KEY_SET.has(canonical)) {
+      state.coreProfile[canonical] = rawVal.slice(0, 120);
+    } else if (ACTIVE_TOPIC_KEY_SET.has(canonical)) {
+      const filtered = state.activeTopics.filter((t) => t.key !== canonical);
+      filtered.unshift({
+        key: canonical,
+        summary: rawVal.slice(0, 140),
+        updatedAt: todayBangkok
+      });
+      state.activeTopics = filtered;
+    }
+  }
+
+  const nextState = normalizeMemoryState(state);
+  const flatSummary = buildLegacyFlatSummary(nextState);
+
+  await pool.query(
+    `update public.users
+     set
+       nickname = coalesce($2, nickname),
+       birth_date = coalesce($3::date, birth_date),
+       memory_state = $4::jsonb,
+       profile_summary = $5::jsonb,
+       memory_version = coalesce(memory_version, 0) + 1,
+       updated_at = now()
+     where line_user_id = $1`,
+    [
+      lineUserId,
+      nickname,
+      birthDate,
+      JSON.stringify(nextState),
+      JSON.stringify(flatSummary)
+    ]
+  );
+
+  return true;
+}
+
+export async function extractAndMergeChatMemory(
+  lineUserId: string,
+  userMessage: string,
+  assistantMessage: string,
+  currentSummary: Record<string, unknown>
+): Promise<boolean> {
+  if (userMessage.trim().length < 6) {
+    return false;
+  }
+  const apiKey = env.GEMINI_API_KEY.trim();
+  if (!apiKey) {
+    return false;
+  }
+
+  const normalized = normalizeMemoryState(currentSummary, currentSummary);
+  const compactSummary = buildLegacyFlatSummary(normalized);
+
+  const ai = new GoogleGenAI({ apiKey });
+  const prompt = `สกัดเฉพาะข้อเท็จจริงชีวิตจริงใหม่ที่ผู้ใช้บอกเองจาก "ข้อความผู้ใช้" เท่านั้น (เช่น ชื่อเล่น วันเกิด งานที่ทำ ปัญหาชีวิต เรื่องความรัก การเงิน สุขภาพ ครอบครัว)
+ห้ามเดา ห้ามแต่งเรื่อง ห้ามสกัดคำทำนายของหมอดูจากคำตอบผู้ช่วย ห้ามบันทึกเรื่องการใช้งานแอป/สแกนลายมือ/เปิดไพ่/ทดสอบระบบ หรือคำเสียงเพี้ยน และถ้าข้อความผู้ใช้เป็นแค่คำถามดูดวงสั้นๆ ที่ไม่มีข้อเท็จจริงส่วนตัวใหม่ ให้ตอบ has_updates: false
+หากผู้ใช้บอกวันเกิดเป็นปี พ.ศ. ให้แปลงเป็น ค.ศ. (พ.ศ. ลบ 543) ในรูปแบบ YYYY-MM-DD (ถ้าไม่ทราบรอบปีที่แน่ชัดให้ใส่ null)
+
+ความจำเดิม: ${JSON.stringify(compactSummary)}
+ข้อความผู้ใช้: ${userMessage}${assistantMessage ? `\nบริบทคำตอบผู้ช่วย (ใช้อ้างอิงความต่อเนื่องเท่านั้น ห้ามสกัดคำทำนายเป็นข้อเท็จจริง): ${assistantMessage}` : ""}
+
+ตอบกลับเป็น JSON ตามสคีมานี้เท่านั้น:
+{
+  "has_updates": boolean,
+  "nickname": string | null,
+  "birth_date": "YYYY-MM-DD" | null,
+  "facts": { "<เลือกใช้เฉพาะคีย์: current_concern | job | love | finance | health | family | interest | relationship | personality | goal>": "<รายละเอียดภาษาไทยสั้นกระชับ>" }
+}`;
+
+  const thinkingConfig = env.GEMINI_TEXT_MODEL.includes("gemini-3")
+    ? { thinkingLevel: ThinkingLevel.MINIMAL }
+    : { thinkingBudget: 0 };
+
+  const response = await ai.models.generateContent({
+    model: env.GEMINI_TEXT_MODEL,
+    contents: prompt,
+    config: {
+      responseMimeType: "application/json",
+      temperature: 0.1,
+      maxOutputTokens: 250,
+      thinkingConfig
+    }
+  });
+
+  const rawText = response.text?.trim();
+  if (!rawText) return false;
+
+  let parsed: ExtractedMemory;
+  try {
+    parsed = JSON.parse(rawText) as ExtractedMemory;
+  } catch {
+    return false;
+  }
+
+  if (!parsed.has_updates) {
+    return false;
+  }
+
+  return mergeUserMemory(lineUserId, parsed);
+}
+
+export async function incrementSessionsSinceCompaction(
+  lineUserId: string
+): Promise<void> {
+  const pool = getPool();
+  await pool.query(
+    `update public.users
+     set sessions_since_compaction = coalesce(sessions_since_compaction, 0) + 1
+     where line_user_id = $1 and coalesce(memory_opt_out, false) = false`,
+    [lineUserId]
+  );
+}
+
+export async function getUserMemoryOverview(lineUserId: string): Promise<{
+  state: UserMemoryState;
+  memoryOptOut: boolean;
+  memoryVersion: number;
+  lastCompactedAt: string | null;
+  renderedChars: number;
+}> {
+  const user = await ensureUser(lineUserId);
+  const state = normalizeMemoryState(user.memory_state, user.profile_summary);
+  const renderedChars = formatUserMemoryForPrompt({
+    ...user,
+    memory_state: state
+  }).length;
+
+  return {
+    state,
+    memoryOptOut: Boolean(user.memory_opt_out),
+    memoryVersion: Number(user.memory_version ?? 0),
+    lastCompactedAt: user.last_compacted_at ?? null,
+    renderedChars
+  };
+}
+
+export async function deleteUserMemoryItem(
+  lineUserId: string,
+  section: "coreProfile" | "activeTopics" | "lifeChapters" | "stylePreferences",
+  identifier: string
+): Promise<UserMemoryState> {
+  const pool = getPool();
+  const res = await pool.query<{
+    memory_state: unknown;
+    profile_summary: Record<string, unknown> | null;
+  }>(
+    `select memory_state, profile_summary
+     from public.users
+     where line_user_id = $1`,
+    [lineUserId]
+  );
+
+  const row = res.rows[0];
+  if (!row) {
+    throw new Error(`User ${lineUserId} not found`);
+  }
+
+  const state = normalizeMemoryState(row.memory_state, row.profile_summary);
+  const target = identifier.trim();
+
+  if (section === "coreProfile") {
+    delete state.coreProfile[target];
+    delete state.coreProfile[canonicalMemoryKey(target)];
+  } else if (section === "activeTopics") {
+    const canonical = canonicalMemoryKey(target);
+    state.activeTopics = state.activeTopics.filter(
+      (item) => item.key !== target && item.key !== canonical
+    );
+  } else if (section === "lifeChapters") {
+    const asIndex = /^\d+$/.test(target) ? Number(target) : -1;
+    state.lifeChapters = state.lifeChapters.filter(
+      (item, idx) => item.period !== target && idx !== asIndex
+    );
+  } else if (section === "stylePreferences") {
+    if (target === "all" || target === "*") {
+      state.stylePreferences = {};
+    } else if (target === "tone") {
+      delete state.stylePreferences.tone;
+    } else if (target === "detailLevel") {
+      delete state.stylePreferences.detailLevel;
+    } else if (target === "focusBias") {
+      delete state.stylePreferences.focusBias;
+    } else if (target === "avoidNotes") {
+      delete state.stylePreferences.avoidNotes;
+    }
+  }
+
+  const nextState = normalizeMemoryState(state);
+  const flatSummary = buildLegacyFlatSummary(nextState);
+
+  await pool.query(
+    `update public.users
+     set
+       memory_state = $2::jsonb,
+       profile_summary = $3::jsonb,
+       memory_version = coalesce(memory_version, 0) + 1,
+       updated_at = now()
+     where line_user_id = $1`,
+    [lineUserId, JSON.stringify(nextState), JSON.stringify(flatSummary)]
+  );
+
+  return nextState;
+}
+
+export async function updateUserStylePreferences(
+  lineUserId: string,
+  patch: Partial<UserStylePreferences>,
+  source: "auto" | "user" = "auto"
+): Promise<UserStylePreferences> {
+  const pool = getPool();
+  const res = await pool.query<{
+    memory_state: unknown;
+    profile_summary: Record<string, unknown> | null;
+    memory_opt_out: boolean;
+  }>(
+    `select memory_state, profile_summary, coalesce(memory_opt_out, false) as memory_opt_out
+     from public.users
+     where line_user_id = $1`,
+    [lineUserId]
+  );
+
+  const row = res.rows[0];
+  if (!row) {
+    throw new Error(`User ${lineUserId} not found`);
+  }
+
+  const state = normalizeMemoryState(row.memory_state, row.profile_summary);
+  if (row.memory_opt_out && source === "auto") {
+    return state.stylePreferences;
+  }
+
+  const existing = state.stylePreferences;
+  const merged: UserStylePreferences = { ...existing };
+
+  if (existing.source === "user" && source === "auto") {
+    if (!existing.focusBias && typeof patch.focusBias === "string" && patch.focusBias.trim()) {
+      merged.focusBias = patch.focusBias.trim().slice(0, 80);
+    }
+    if (!existing.avoidNotes && typeof patch.avoidNotes === "string" && patch.avoidNotes.trim()) {
+      merged.avoidNotes = patch.avoidNotes.trim().slice(0, 100);
+    }
+    if (typeof patch.confidence === "number" && Number.isFinite(patch.confidence)) {
+      merged.confidence = patch.confidence;
+    }
+    merged.source = "user";
+  } else {
+    if (patch.tone !== undefined) {
+      merged.tone = patch.tone;
+    }
+    if (patch.detailLevel !== undefined) {
+      merged.detailLevel = patch.detailLevel;
+    }
+    if (patch.focusBias !== undefined) {
+      merged.focusBias = patch.focusBias;
+    }
+    if (patch.avoidNotes !== undefined) {
+      merged.avoidNotes = patch.avoidNotes;
+    }
+    merged.source = source;
+    if (typeof patch.confidence === "number" && Number.isFinite(patch.confidence)) {
+      merged.confidence = patch.confidence;
+    } else if (source === "user") {
+      merged.confidence = 1;
+    } else if (merged.confidence === undefined) {
+      merged.confidence = 0.65;
+    }
+  }
+
+  merged.updatedAt = new Date().toISOString();
+  const nextState = normalizeMemoryState({
+    ...state,
+    stylePreferences: merged
+  });
+
+  await pool.query(
+    `update public.users
+     set
+       memory_state = $2::jsonb,
+       memory_version = coalesce(memory_version, 0) + 1,
+       updated_at = now()
+     where line_user_id = $1`,
+    [lineUserId, JSON.stringify(nextState)]
+  );
+
+  return nextState.stylePreferences;
+}
+
+export async function setUserMemoryOptOut(
+  lineUserId: string,
+  optOut: boolean
+): Promise<boolean> {
+  const pool = getPool();
+  const res = await pool.query<{ memory_opt_out: boolean }>(
+    `update public.users
+     set memory_opt_out = $2,
+         updated_at = now()
+     where line_user_id = $1
+     returning memory_opt_out`,
+    [lineUserId, optOut]
+  );
+  return Boolean(res.rows[0]?.memory_opt_out ?? optOut);
+}
+
+export async function pruneOldChatLogs(
+  keepDays = 180,
+  minKeepPerUser = 20
+): Promise<number> {
+  const safeDays = Math.max(1, Math.floor(keepDays));
+  const safeMinKeep = Math.max(0, Math.floor(minKeepPerUser));
+  const pool = getPool();
+  const res = await pool.query(
+    `with ranked as (
+       select
+         id,
+         created_at,
+         row_number() over (partition by user_id order by created_at desc) as rn
+       from public.chat_logs
+     )
+     delete from public.chat_logs c
+     using ranked r
+     where c.id = r.id
+       and r.rn > $2
+       and r.created_at < now() - make_interval(days => $1)`,
+    [safeDays, safeMinKeep]
+  );
+  return res.rowCount ?? 0;
+}
+
+export async function wipeUserMemoryPdpa(lineUserId: string): Promise<{
+  deletedChatLogs: number;
+  clearedSessions: number;
+}> {
+  const pool = getPool();
+  const client = await pool.connect();
+
+  try {
+    await client.query("BEGIN");
+
+    const delLogs = await client.query(
+      "delete from public.chat_logs where user_id = $1",
+      [lineUserId]
+    );
+
+    await client.query(
+      `update public.users
+       set nickname = null,
+           birth_date = null,
+           profile_summary = '{}'::jsonb,
+           memory_state = '{}'::jsonb,
+           memory_version = 0,
+           sessions_since_compaction = 0,
+           last_compacted_at = null,
+           updated_at = now()
+       where line_user_id = $1`,
+      [lineUserId]
+    );
+
+    const updSessions = await client.query(
+      `update public.sessions
+       set transcript = '[]'::jsonb,
+           ai_summary = null
+       where user_id = $1`,
+      [lineUserId]
+    );
+
+    await client.query("COMMIT");
+
+    return {
+      deletedChatLogs: delLogs.rowCount ?? 0,
+      clearedSessions: updSessions.rowCount ?? 0
+    };
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+}

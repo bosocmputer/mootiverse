@@ -1,0 +1,29 @@
+# Secrets & local env files (NEVER commit)
+.env
+.env.*
+.env.local
+cloudflared.env
+*.env
+!env.template
+*.key
+*.pem
+*.sqlite
+*.db
+
+# Runtime user uploads, logs & local agent state
+apps/api/uploads/
+apps/api/logs/
+uploads/
+logs/
+.relay/
+
+# Dependencies & build outputs
+node_modules/
+dist/
+build/
+.turbo/
+.vite/
+
+# OS & logs
+.DS_Store
+*.log
