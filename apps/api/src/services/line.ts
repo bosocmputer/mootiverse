@@ -2420,6 +2420,162 @@ export function buildBirthdayFlexMessage(
   };
 }
 
+export interface UpcomingEventNudgeFlexInput {
+  kind: "pre_event" | "post_event";
+  nickname?: string | null;
+  eventTitle: string;
+  eventDateTh: string;
+  luckyColors?: string[];
+  liffUrl: string;
+  assetBaseUrl?: string;
+}
+
+export function buildUpcomingEventNudgeFlexMessage(
+  input: UpcomingEventNudgeFlexInput
+): LineFlexMessage {
+  const assetBaseUrl = resolveAssetBaseUrl(input.assetBaseUrl);
+  const baseUrl = input.liffUrl.trim();
+  const cleanNick = input.nickname?.trim();
+  const recipient = cleanNick ? `คุณ${cleanNick}` : "ลูกดวงคนพิเศษ";
+  const isPre = input.kind === "pre_event";
+  const headerTitle = isPre
+    ? "ส่งกำลังใจก่อนวันสำคัญนะคะ"
+    : "แวะมาถามไถ่หลังวันสำคัญค่ะ";
+  const headerSubtitle = `${input.eventTitle} · ${input.eventDateTh}`;
+
+  const bodyText = isPre
+    ? `${recipient} มีนัดสำคัญ "${input.eventTitle}" (${input.eventDateTh}) ที่เคยคุยกันไว้ ทีมหมอดู Mootiverse ขอส่งพลังบวกให้ผ่านไปอย่างราบรื่นและมั่นใจที่สุดนะคะ`
+    : `${recipient} เพิ่งผ่าน "${input.eventTitle}" (${input.eventDateTh}) มาหมาดๆ เป็นอย่างไรบ้างคะ แวะมาอัปเดตหรือเปิดไพ่/เช็กดวงต่อยอดได้เสมอนะคะ`;
+
+  const bodyContents: Record<string, unknown>[] = [
+    {
+      type: "box",
+      layout: "vertical",
+      backgroundColor: "#1E1530",
+      borderColor: "#2E2245",
+      borderWidth: "1px",
+      cornerRadius: "10px",
+      paddingAll: "10px",
+      contents: [
+        {
+          type: "text",
+          text: `${isPre ? "วันสำคัญใกล้เข้ามา" : "อัปเดตหลังวันสำคัญ"}: ${input.eventTitle}`,
+          size: "xxs",
+          color: "#ECD29E",
+          weight: "bold",
+          wrap: true
+        },
+        {
+          type: "text",
+          text: input.eventDateTh,
+          size: "xxs",
+          color: "#B8A3E3",
+          margin: "xs"
+        }
+      ]
+    },
+    {
+      type: "text",
+      text: bodyText,
+      size: "sm",
+      color: "#F5F0FA",
+      wrap: true,
+      lineSpacing: "6px"
+    }
+  ];
+
+  if (isPre && Array.isArray(input.luckyColors) && input.luckyColors.length > 0) {
+    bodyContents.push({
+      type: "box",
+      layout: "vertical",
+      backgroundColor: "#0B0712",
+      borderColor: "#3D2D59",
+      borderWidth: "1px",
+      cornerRadius: "10px",
+      paddingAll: "10px",
+      contents: [
+        {
+          type: "text",
+          text: `สีเสื้อมงคลเสริมความมั่นใจ: ${input.luckyColors.join(" / ")}`,
+          size: "xs",
+          color: "#ECD29E",
+          wrap: true
+        }
+      ]
+    });
+  }
+
+  const footerContents: Record<string, unknown>[] = [];
+  if (baseUrl) {
+    const sep = baseUrl.includes("?") ? "&" : "?";
+    const topicParam = encodeURIComponent(input.eventTitle);
+    footerContents.push({
+      type: "button",
+      style: "primary",
+      color: "#C69C53",
+      height: "sm",
+      action: {
+        type: "uri",
+        label: isPre ? "เปิดไพ่เสริมความมั่นใจ" : "เล่าให้หมอดูฟังต่อ",
+        uri: `${baseUrl}${sep}topic=${topicParam}`
+      }
+    });
+  }
+
+  footerContents.push({
+    type: "box",
+    layout: "vertical",
+    backgroundColor: "#140E20",
+    borderColor: "#2E2245",
+    borderWidth: "1px",
+    cornerRadius: "8px",
+    paddingAll: "9px",
+    action: {
+      type: "message",
+      label: "ปิดแจ้งเตือนทักทาย",
+      text: "ปิดแจ้งเตือน"
+    },
+    contents: [
+      {
+        type: "text",
+        text: "ปิดแจ้งเตือนทักทาย",
+        size: "xs",
+        color: "#B0A2C6",
+        align: "center"
+      }
+    ]
+  });
+
+  return {
+    type: "flex",
+    altText: `${headerTitle}: ${input.eventTitle} (${input.eventDateTh})`.slice(0, 380),
+    contents: {
+      type: "bubble",
+      size: "mega",
+      styles: {
+        header: { backgroundColor: "#0B0712" },
+        body: { backgroundColor: "#140E20" },
+        footer: { backgroundColor: "#0B0712" }
+      },
+      header: buildMootiverseFlexHeader(headerTitle, headerSubtitle, assetBaseUrl),
+      body: {
+        type: "box",
+        layout: "vertical",
+        paddingAll: "16px",
+        spacing: "md",
+        contents: bodyContents
+      },
+      footer: {
+        type: "box",
+        layout: "vertical",
+        paddingAll: "14px",
+        spacing: "sm",
+        contents: footerContents
+      }
+    }
+  };
+}
+
 export async function getLineUserProfile(
   lineUserId: string
 ): Promise<{ displayName: string; pictureUrl?: string } | null> {

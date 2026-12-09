@@ -3,6 +3,7 @@ import { env } from "../env.js";
 import { getAppSettings } from "./admin.js";
 import { computeThaiAstrology, type ThaiAstrologyInfo } from "./astrology.js";
 import {
+  buildMemoryOpeningHook,
   type ChatLogRow,
   ensureUser,
   formatUserMemoryForPrompt,
@@ -98,7 +99,7 @@ interface SessionOwnershipRow {
 
 export function formatProfileSummary(user: UserRecord): string {
   return formatUserMemoryForPrompt(user, {
-    maxChars: 850,
+    maxChars: 1050,
     includeAstrology: true,
     includeStyle: true
   });
@@ -280,6 +281,11 @@ function buildPersonalizedGreetingDirective(
   hasCompletedPalmScan: boolean,
   isPalmVoiceMode = false
 ): string {
+  const hook = !hasCompletedPalmScan ? buildMemoryOpeningHook(user) : null;
+  const hookAddon = hook
+    ? `\n- [จังหวะทักเปิดสายจากความจำ (Zero-Latency Hook)]: ${hook.promptHint}`
+    : "";
+
   if (hasCompletedPalmScan) {
     if (user.nickname) {
       return `ลูกดวงชื่อ "${user.nickname}" และเพิ่งดูลายมือเสร็จเมื่อสักครู่ ในประโยคทักทายแรกให้ทักทาย "คุณ${user.nickname}" อย่างอบอุ่น (1-2 ประโยคสั้นๆ) แล้วชวนคุยต่อยอดจากผลลายมือที่เห็นทันที`;
@@ -289,21 +295,21 @@ function buildPersonalizedGreetingDirective(
 
   if (isPalmVoiceMode) {
     if (user.nickname) {
-      return `ลูกดวงชื่อ "${user.nickname}" ในประโยคทักทายแรกให้ทักทาย "คุณ${user.nickname}" อย่างอบอุ่น ถามเรื่องที่อยากดูลายมือวันนี้ และแนะนำให้เตรียมสแกนฝ่ามือ (ค่าเริ่มต้นมือขวา/ข้างถนัด หรือสลับเป็นมือซ้ายเพื่อดูพื้นดวงเดิม) ใน 2 ประโยคสั้นๆ`;
+      return `ลูกดวงชื่อ "${user.nickname}" ในประโยคทักทายแรกให้ทักทาย "คุณ${user.nickname}" อย่างอบอุ่น ถามเรื่องที่อยากดูลายมือวันนี้ และแนะนำให้เตรียมสแกนฝ่ามือ (ค่าเริ่มต้นมือขวา/ข้างถนัด หรือสลับเป็นมือซ้ายเพื่อดูพื้นดวงเดิม) ใน 2 ประโยคสั้นๆ${hookAddon}`;
     }
-    return `ในประโยคทักทายแรกให้แนะนำตัวว่า "สวัสดีค่ะ ${selfName}นะคะ" ถามชื่อเล่น เรื่องที่อยากดูลายมือวันนี้ และแนะนำให้เตรียมสแกนฝ่ามือ (มือขวาสำหรับปัจจุบัน/อนาคต หรือมือซ้ายสำหรับพื้นดวงเดิม) ใน 2 ประโยคสั้นๆ`;
+    return `ในประโยคทักทายแรกให้แนะนำตัวว่า "สวัสดีค่ะ ${selfName}นะคะ" ถามชื่อเล่น เรื่องที่อยากดูลายมือวันนี้ และแนะนำให้เตรียมสแกนฝ่ามือ (มือขวาสำหรับปัจจุบัน/อนาคต หรือมือซ้ายสำหรับพื้นดวงเดิม) ใน 2 ประโยคสั้นๆ${hookAddon}`;
   }
 
   if (!user.nickname && !user.birth_date) {
-    return `ลูกดวงคนนี้ยังไม่เคยบอกชื่อเล่นและวันเกิด ในประโยคทักทายแรกให้แนะนำตัวว่าชื่อ${selfName} แล้วชวนถามชื่อเล่น วันเดือนปีเกิด (ถ้าสะดวก) และเรื่องที่อยากดูดวงวันนี้ใน 2 ประโยคสั้นๆ ทันที`;
+    return `ลูกดวงคนนี้ยังไม่เคยบอกชื่อเล่นและวันเกิด ในประโยคทักทายแรกให้แนะนำตัวว่าชื่อ${selfName} แล้วชวนถามชื่อเล่น วันเดือนปีเกิด (ถ้าสะดวก) และเรื่องที่อยากดูดวงวันนี้ใน 2 ประโยคสั้นๆ ทันที${hookAddon}`;
   }
   if (user.nickname && !user.birth_date) {
-    return `ลูกดวงชื่อ "${user.nickname}" แต่ยังไม่มีวันเกิด ในประโยคทักทายแรกให้ทักชื่อ "คุณ${user.nickname}" ชวนถามวันเดือนปีเกิดเพิ่มเติม (ถ้าสะดวก) และถามเรื่องที่อยากดูวันนี้`;
+    return `ลูกดวงชื่อ "${user.nickname}" แต่ยังไม่มีวันเกิด ในประโยคทักทายแรกให้ทักชื่อ "คุณ${user.nickname}" ชวนถามวันเดือนปีเกิดเพิ่มเติม (ถ้าสะดวก) และถามเรื่องที่อยากดูวันนี้${hookAddon}`;
   }
   if (!user.nickname && user.birth_date) {
-    return 'ลูกดวงยังไม่เคยบอกชื่อเล่น แต่มีข้อมูลวันเกิดแล้ว ในประโยคทักทายแรกให้แนะนำตัว ถามชื่อเล่นที่อยากให้เรียก และถามเรื่องที่อยากดูวันนี้';
+    return `ลูกดวงยังไม่เคยบอกชื่อเล่น แต่มีข้อมูลวันเกิดแล้ว ในประโยคทักทายแรกให้แนะนำตัว ถามชื่อเล่นที่อยากให้เรียก และถามเรื่องที่อยากดูวันนี้${hookAddon}`;
   }
-  return `ลูกดวงชื่อ "${user.nickname}" และมีข้อมูลพื้นดวงแล้ว ในประโยคทักทายแรกให้ทักทาย "คุณ${user.nickname}" อย่างเป็นกันเองแล้วถามเรื่องที่อยากดูดวงวันนี้ได้เลย`;
+  return `ลูกดวงชื่อ "${user.nickname}" และมีข้อมูลพื้นดวงแล้ว ในประโยคทักทายแรกให้ทักทาย "คุณ${user.nickname}" อย่างเป็นกันเองแล้วถามเรื่องที่อยากดูดวงวันนี้ได้เลย${hookAddon}`;
 }
 
 export async function startAuthenticatedVoiceSession(

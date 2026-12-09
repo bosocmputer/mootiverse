@@ -10,9 +10,11 @@ import {
 } from "../services/daily-horoscope.js";
 import { upsertSessionFeedback } from "../services/feedback.js";
 import {
+  buildMemoryMomentSummary,
   deleteUserMemoryItem,
   ensureUser,
   getUserMemoryOverview,
+  resolveActiveTopicToChapter,
   setUserMemoryOptOut,
   updateUserProfile,
   updateUserStylePreferences,
@@ -538,8 +540,20 @@ sessionRoutes.get("/sessions/daily", async (c) => {
 });
 
 const deleteMemoryItemSchema = z.object({
-  section: z.enum(["coreProfile", "activeTopics", "lifeChapters", "stylePreferences"]),
-  key: z.string().trim().min(1).max(60)
+  section: z.enum([
+    "coreProfile",
+    "activeTopics",
+    "lifeChapters",
+    "stylePreferences",
+    "keyPeople",
+    "upcomingEvents"
+  ]),
+  key: z.string().trim().min(1).max(64)
+});
+
+const resolveTopicSchema = z.object({
+  key: z.string().trim().min(1).max(60),
+  outcomeNote: z.string().trim().max(100).optional()
 });
 
 const updateMemoryPreferencesSchema = z
@@ -604,6 +618,36 @@ sessionRoutes.delete("/sessions/memory/item", async (c) => {
       lineUserId,
       parsed.data.section,
       parsed.data.key
+    );
+    return c.json({ ok: true, state });
+  } catch (err) {
+    return handleSessionError(
+      c as unknown as { json: (data: unknown, status?: number) => Response },
+      err
+    );
+  }
+});
+
+sessionRoutes.post("/sessions/memory/resolve-topic", async (c) => {
+  let rawBody: unknown = {};
+  try {
+    rawBody = await c.req.json();
+  } catch {
+    return c.json({ error: "Invalid JSON body." }, 400);
+  }
+
+  const parsed = resolveTopicSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return c.json({ error: "ข้อมูลหัวข้อที่ต้องการปิดเรื่องไม่ถูกต้อง" }, 400);
+  }
+
+  try {
+    const lineUserId = c.get("lineUserId");
+    await ensureUser(lineUserId);
+    const state = await resolveActiveTopicToChapter(
+      lineUserId,
+      parsed.data.key,
+      parsed.data.outcomeNote
     );
     return c.json({ ok: true, state });
   } catch (err) {
@@ -707,7 +751,9 @@ sessionRoutes.get("/sessions/me", async (c) => {
         limit: globalLimit,
         exhausted: globalUsed >= globalLimit
       },
-      lastReadings
+      lastReadings,
+      memoryOptOut: Boolean(user.memory_opt_out),
+      memoryMoment: buildMemoryMomentSummary(user)
     });
   } catch (err) {
     return handleSessionError(

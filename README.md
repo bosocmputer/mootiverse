@@ -210,14 +210,51 @@ flowchart TD
 
 ---
 
-### 4.6 ระบบความจำระยะยาว, สรุปผลเข้า LINE & Retention
-- **ไฟล์หลัก:** `apps/api/src/services/memory.ts`, `memory-learning.ts`, `memory-compactor.ts`, `post-session.ts`, `retention.ts`, `apps/liff/src/components/HistoryPanel.tsx`
-- **Structured User Memory (`memory_state` JSONB):** แบ่งเป็น 4 หมวดชัดเจน: `coreProfile`, `activeTopics`, `lifeChapters`, และ `stylePreferences` (ระดับโทนเสียงและความละเอียดคำทำนาย)
-- **Self-Learning & Compaction:** หลังจบ Session ระบบจะสกัดประเด็นชีวิตสำคัญและสไตล์ที่ผู้ใช้ชอบ (`memory-learning.ts`) และให้ Compactor ยุบรวมรายการเก่าที่ซ้ำซ้อนโดยอัตโนมัติ
-- **Deferred LINE Summary Push (`post-session.ts` & `session-summary.ts`):** เมื่อจบการดูดวง สามารถรอส่งเข้า LINE หรือกดส่งทันทีผ่าน `/api/sessions/:id/send-summary` โดยฝั่ง Client (`flushLineSummary`) จะรอให้ `syncSessionPalmImage` อัปโหลดภาพเส้นลายมือล่าสุดเสร็จก่อนจึงส่ง Flex Message เพื่อไม่ให้รูปใน LINE ผิดเพี้ยน
-- **Smart Retention:**
-  - **5-Day Follow-up:** ทักถามความคืบหน้าหลังดูดวง 5 วัน พร้อมปุ่ม Feedback `ตรงมาก / พอได้ / ยังไม่ตรง`
-  - **Birthday Push:** ส่งคำอวยพรและดวงวันเกิดตรงตามวันเกิดในฐานข้อมูล
+### 4.6 ระบบความจำระยะยาว (Long-Term Memory Engine V2), สรุปผลเข้า LINE & Retention
+- **ไฟล์หลัก:** `apps/api/src/services/memory.ts`, `memory-learning.ts`, `memory-compactor.ts`, `post-session.ts`, `retention.ts`, `apps/liff/src/App.tsx`, `apps/liff/src/components/HistoryPanel.tsx`
+
+```mermaid
+flowchart TD
+    subgraph Ingest["1. Capture & Extraction (LINE Chat / Voice / Tarot / Palmistry)"]
+        IN1["บทสนทนา + ผลฟีดแบ็กผู้ใช้"] --> EX["Memory Extractor + Sensitive-Data Guard<br/>สกัด Fact · keyPeople · upcomingEvents<br/>ตรวจจับ 'คลี่คลายแล้ว' & คำสั่ง 'ลืมเรื่องนี้'"]
+        IN1 --> LR["Feedback Style Learner<br/>เรียนรู้โทนเสียงและความละเอียดที่ชอบ"]
+    end
+
+    subgraph Store["2. Cognitive JSONB Store (PostgreSQL users.memory_state)"]
+        DB["coreProfile (<=6) · activeTopics (<=5)<br/>lifeChapters (<=5) · keyPeople (<=5)<br/>upcomingEvents (<=3) · stylePreferences"]
+        CP["Memory Compactor (ทุก 30 นาที)<br/>รวมข้อมูลซ้ำ · ย้ายเรื่องจบเข้า lifeChapters<br/>ตัดคำทำนายหลุด (Prediction ≠ Fact)"]
+        DB <--> CP
+    end
+
+    subgraph Activate["3. Wow Activation & PDPA Control Plane"]
+        HK["Zero-Latency Opening Hook (0ms)<br/>Pre-compute ตอนเปิดสาย / แชท LINE"]
+        UI["Memory Moment Strip + HistoryPanel<br/>บอกที่มา (Provenance) · กด 'คลี่คลายแล้ว' 1 แตะ<br/>ลบรายข้อ / ปิด memory_opt_out ได้ทันที"]
+        ND["Proactive Pre/Post-Event LINE Nudge<br/>ทักก่อนวันสำคัญ -1d/0d พร้อมสีมงคล<br/>+ ถามผลหลังวันสำคัญ +2d"]
+    end
+
+    EX --> DB
+    LR --> DB
+    DB --> HK
+    DB --> UI
+    DB --> ND
+```
+
+- **Cognitive Memory Architecture บน PostgreSQL JSONB (ไม่ต้องพึ่ง Vector/Graph DB เพิ่ม):**
+  - `coreProfile` *(สูงสุด 6 คีย์)*: ข้อเท็จจริงถาวร (`job`, `relationship`, `family`, `personality`, `interest`, `goal`)
+  - `activeTopics` *(สูงสุด 5 เรื่อง)*: ประเด็นที่กำลังติดตามพร้อม Bi-Temporal Lifecycle (`active` ➔ `resolved` ➔ `lifeChapters`) และหมดอายุอัตโนมัติหลัง 75 วัน
+  - `lifeChapters` *(สูงสุด 5 บท)*: บันทึกบทชีวิตช่วงเดือนที่จบ/คลี่คลายแล้ว
+  - `keyPeople` *(สูงสุด 5 คน)*: คนสำคัญที่ลูกดวงเอ่ยถึง (`name`, `relation`, `note`, `updatedAt`) ทำให้เรียกชื่อต่อได้ทันทีโดยไม่ต้องอธิบายซ้ำ
+  - `upcomingEvents` *(สูงสุด 3 นัด)*: วันนัด/เหตุการณ์สำคัญที่มีวันที่จริง (`title`, `eventDate`, `remindedAt`, `checkedInAt`)
+  - `stylePreferences`: โทนเสียงและความละเอียดที่เรียนรู้จาก Feedback (`memory-learning.ts`) หรือให้ผู้ใช้เลือกเอง
+- **Zero-Latency Opening Hook (`buildMemoryOpeningHook`):** คำนวณ 1 ประเด็นที่สำคัญและสดที่สุดตั้งแต่ออก Ephemeral Token (`sessions.ts`) และ Chat Prompt (`ai-chat.ts`) โดยเรียงลำดับความสำคัญ: `upcomingEvents` (`-2d` ถึง `+3d`) ➔ `activeTopics` ล่าสุด ➔ `keyPeople` ภายใต้ Prompt Budget ที่เข้มงวด (`<= 1,050–1,300 chars`) เพื่อไม่เพิ่ม Latency ในสายเสียง
+- **Anti-Creepy Provenance & User Control Plane (`HistoryPanel.tsx` & `App.tsx`):**
+  - แสดง **Memory Moment Strip** 1 บรรทัดในห้องดูดวงพร้อมที่มา (เช่น *"อัปเดต 8 ธ.ค."*) เพื่อความโปร่งใส ไม่ให้ความรู้สึกล้ำเส้น
+  - ผู้ใช้กดปุ่ม **`คลี่คลายแล้ว`** (`POST /api/sessions/memory/resolve-topic`) เพื่อย้ายเรื่องที่จบเข้า `lifeChapters` ใน 1 แตะ, สั่งในแชท/เสียงว่า *"ไม่ต้องจำเรื่องนี้"* (`forget_requests`), ลบรายข้อทุกหมวด, หรือเปิด `memory_opt_out` เพื่อปิดการบันทึกทันที
+  - **Sensitive-Data Guard & Fact/Prediction Isolation:** ห้ามเก็บข้อมูลวินิจฉัยโรค/เลขบัตร และห้ามนำคำทำนายของหมอดูมาปะปนกับข้อเท็จจริงชีวิต
+- **Proactive LINE Retention (`retention.ts` & `line.ts`):**
+  - **Pre-Event & Post-Event Nudges (`classifyUpcomingEventNudge`):** ส่งกำลังใจพร้อมสีเสื้อมงคลก่อน/ในวันนัดสำคัญ (`-1d`/`0d`) และทักถามผลหลังผ่านมา 2 วัน (`+2d`) จำกัดสูงสุด 1 ครั้งต่อเหตุการณ์และเคารพ Opt-out
+  - **Deferred LINE Summary Push (`post-session.ts` & `session-summary.ts`):** รอ `syncSessionPalmImage` เสร็จก่อนผลัก Flex Card สรุปผลเข้าแชท
+  - **5-Day Follow-up & Birthday Push:** ทักถามความคืบหน้าหลังดูดวง 5 วัน พร้อมปุ่ม Feedback และอวยพรวันเกิดตรงตามฐานข้อมูล
 
 ---
 
@@ -290,7 +327,7 @@ MuteLive/
 | **Tarot & Text** | `GET /api/tellers`<br/>`POST /api/sessions/start`<br/>`POST /api/sessions/:id/cards`<br/>`POST /api/sessions/:id/text/start`<br/>`POST /api/sessions/:id/text/followup` | รายชื่อหมอดู, เริ่ม Session, บันทึกไพ่ที่เปิด, และถาม-ตอบไพ่ทาโรต์แบบพิมพ์ข้อความ |
 | **Palmistry** | `POST /api/sessions/palm/analyze`<br/>`POST /api/sessions/:id/palm/analyze`<br/>`POST /api/sessions/:id/palm/followup`<br/>`PUT /api/sessions/:id/palm-image`<br/>`GET /api/palm-images/:filename`<br/>`DELETE /api/sessions/:id/palm/image` | วิเคราะห์ลายมือ (Standalone หรือระหว่างโทร), ถามต่อจากผลลายมือ, ซิงก์ภาพเส้นที่วาดแล้ว, ดึง/ลบรูปฝ่ามือ |
 | **Session Lifecycle & STT** | `POST /api/sessions/:id/checkpoint`<br/>`POST /api/sessions/:id/transcribe`<br/>`POST /api/sessions/:id/feedback`<br/>`POST /api/sessions/:id/end`<br/>`POST /api/sessions/:id/send-summary` | เซฟ Transcript ชั่วคราว, ถอดเสียง WAV ภาษาไทย, ส่ง Feedback, ปิด Session และบังคับส่งสรุปเข้า LINE |
-| **Memory (PDPA)** | `GET /api/sessions/memory`<br/>`DELETE /api/sessions/memory`<br/>`DELETE /api/sessions/memory/item`<br/>`PATCH /api/sessions/memory/preferences` | ดูความจำทั้งหมด, ล้างความจำทั้งหมด, ลบรายข้อ, ตั้งค่าโทน/ความละเอียด/Opt-out |
+| **Memory (PDPA & V2)** | `GET /api/sessions/memory`<br/>`POST /api/sessions/memory/resolve-topic`<br/>`DELETE /api/sessions/memory`<br/>`DELETE /api/sessions/memory/item`<br/>`PATCH /api/sessions/memory/preferences` | ดูความจำทั้งหมด, ปิดเรื่องที่คลี่คลายแล้วเข้า `lifeChapters`, ล้างความจำทั้งหมด, ลบรายข้อ (`coreProfile`/`activeTopics`/`lifeChapters`/`keyPeople`/`upcomingEvents`), ตั้งค่าโทน/Opt-out |
 | **Admin** | `GET /api/admin/overview`<br/>`PATCH /api/admin/settings`<br/>`PATCH /api/admin/users/:lineUserId/beta`<br/>`POST /api/admin/users/:lineUserId/reset-quota`<br/>`POST /api/admin/palm-images/cleanup`<br/>`POST /api/admin/memory/compact` | จัดการระบบ, อนุมัติผู้ใช้ Beta, รีเซ็ตโควตา, สั่งทำความสะอาดรูปและบีบอัดความจำ |
 
 ---

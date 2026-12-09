@@ -92,7 +92,9 @@ export async function compactUserMemory(
   const hasMemoryData =
     beforeState.activeTopics.length > 0 ||
     Object.keys(beforeState.coreProfile).length > 0 ||
-    beforeState.lifeChapters.length > 0;
+    beforeState.lifeChapters.length > 0 ||
+    beforeState.keyPeople.length > 0 ||
+    beforeState.upcomingEvents.length > 0;
 
   if (!hasMemoryData && !options?.force && (user.sessions_since_compaction ?? 0) === 0) {
     return {
@@ -108,12 +110,7 @@ export async function compactUserMemory(
   let usedAi = false;
 
   const apiKey = env.GEMINI_API_KEY.trim();
-  if (
-    apiKey &&
-    (beforeState.activeTopics.length > 0 ||
-      Object.keys(beforeState.coreProfile).length > 0 ||
-      beforeState.lifeChapters.length > 0)
-  ) {
+  if (apiKey && hasMemoryData) {
     try {
       const ai = new GoogleGenAI({ apiKey });
       const thinkingConfig = env.GEMINI_TEXT_MODEL.includes("gemini-3")
@@ -126,24 +123,30 @@ export async function compactUserMemory(
 
 ภารกิจ:
 1. รวมและแก้ข้อมูลที่ขัดแย้งกัน โดยยึดข้อเท็จจริงล่าสุดเป็นหลัก
-2. ย้ายเรื่องที่เก่ากว่า 60 วัน หรือเรื่องที่จบไปแล้วจาก activeTopics ไปสรุปสั้นๆ ใน lifeChapters (period เช่น "พ.ย. 69", summary <= 120 ตัวอักษร, เก็บไม่เกิน 5 บท)
+2. ย้ายเรื่องที่เก่ากว่า 60 วัน หรือเรื่องที่จบไปแล้วจาก activeTopics ไปสรุปสั้นๆ ใน lifeChapters (period เช่น "ธ.ค. 69", summary <= 120 ตัวอักษร, เก็บไม่เกิน 5 บท)
 3. คงเฉพาะข้อมูลถาวรที่สำคัญไว้ใน coreProfile (ใช้เฉพาะคีย์: job, relationship, family, personality, interest, goal — ไม่เกินคีย์ละ 120 ตัวอักษร)
 4. คงเรื่องที่ยังต้องติดตามช่วงนี้ไว้ใน activeTopics (ใช้เฉพาะคีย์: current_concern, job, love, finance, health, family, interest — ไม่เกิน 5 รายการ, updatedAt รูปแบบ YYYY-MM-DD, summary <= 140 ตัวอักษร)
-5. ห้ามแต่งเรื่องหรือเดาข้อมูลที่ไม่มีในอินพุตเด็ดขาด
-6. ลบข้อมูลใดๆ ที่เป็นคำทำนายของหมอดู (เช่น "พลังกายอึด", "ไพ่บอกว่า...", "ระวังความล้าสะสม") หรือเรื่องใช้งานแอป/ทดสอบระบบ/สแกนลายมือ/เปิดไพ่ ออกจาก coreProfile และ activeTopics ทันที
+5. รวมและลดข้อมูลซ้ำของ keyPeople (เก็บไม่เกิน 5 คน, name/relation <= 32 ตัวอักษร, note <= 100 ตัวอักษร)
+6. จัดการ upcomingEvents: เก็บเฉพาะนัดหมายที่ยังไม่ผ่านไปเกิน 5 วันจาก ${todayBangkok} (สูงสุด 3 รายการ) หากเหตุการณ์ใดผ่านมาแล้วและสำคัญให้สรุปสั้นๆ ลง lifeChapters แล้วลบออกจาก upcomingEvents
+7. ห้ามแต่งเรื่องหรือเดาข้อมูลที่ไม่มีในอินพุตเด็ดขาด และคงค่า remindedAt / checkedInAt เดิมของ event ที่ยังอยู่
+8. ลบข้อมูลใดๆ ที่เป็นคำทำนายของหมอดู (เช่น "พลังกายอึด", "ไพ่บอกว่า...", "ระวังความล้าสะสม") หรือเรื่องใช้งานแอป/ทดสอบระบบ/สแกนลายมือ/เปิดไพ่ ออกจากความจำทันที
 
 ความจำปัจจุบัน:
 ${JSON.stringify({
   coreProfile: beforeState.coreProfile,
   activeTopics: beforeState.activeTopics,
-  lifeChapters: beforeState.lifeChapters
+  lifeChapters: beforeState.lifeChapters,
+  keyPeople: beforeState.keyPeople,
+  upcomingEvents: beforeState.upcomingEvents
 })}
 
 ตอบกลับเป็น JSON ตามสคีมานี้เท่านั้น:
 {
   "coreProfile": { "<key>": "<value>" },
   "activeTopics": [{ "key": "<key>", "summary": "<text>", "updatedAt": "YYYY-MM-DD" }],
-  "lifeChapters": [{ "period": "<short period>", "summary": "<text>" }]
+  "lifeChapters": [{ "period": "<short period>", "summary": "<text>" }],
+  "keyPeople": [{ "name": "<name>", "relation": "<relation>", "note": "<note>", "updatedAt": "YYYY-MM-DD" }],
+  "upcomingEvents": [{ "id": "<id>", "title": "<title>", "eventDate": "YYYY-MM-DD", "note": "<optional note>", "remindedAt": null, "checkedInAt": null }]
 }`;
 
       const response = await ai.models.generateContent({
@@ -152,7 +155,7 @@ ${JSON.stringify({
         config: {
           responseMimeType: "application/json",
           temperature: 0.1,
-          maxOutputTokens: 450,
+          maxOutputTokens: 600,
           thinkingConfig
         }
       });

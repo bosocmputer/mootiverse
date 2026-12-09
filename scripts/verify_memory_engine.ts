@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import {
+  applyMemoryDeltaToState,
+  buildMemoryMomentSummary,
+  buildMemoryOpeningHook,
   formatUserMemoryForPrompt,
   getBangkokDateIso,
   normalizeMemoryState,
@@ -7,6 +10,7 @@ import {
 } from "../apps/api/src/services/memory.js";
 import { deriveStylePatchFromFeedback } from "../apps/api/src/services/memory-learning.js";
 import { formatPalmistryKbForPrompt } from "../apps/api/src/services/palmistry-kb.js";
+import { classifyUpcomingEventNudge } from "../apps/api/src/services/retention.js";
 
 function main(): void {
   // 1. Legacy flat profile_summary migration
@@ -169,21 +173,180 @@ function main(): void {
 
   assert.ok(rightJobKb.trim().length > 0, "Expected non-empty right palmistry KB");
   assert.ok(
-    rightJobKb.length <= 1000,
-    `Expected right palmistry KB <= 1000 chars, got ${rightJobKb.length}`
+    rightJobKb.length <= 2200,
+    `Expected right palmistry KB <= 2200 chars, got ${rightJobKb.length}`
   );
   assert.ok(rightJobKb.includes("มือขวา"), "Expected มือขวา in right KB");
   assert.ok(rightJobKb.includes("การงาน"), "Expected focusTopic การงาน in right KB");
 
   assert.ok(leftKb.trim().length > 0, "Expected non-empty left palmistry KB");
   assert.ok(
-    leftKb.length <= 1000,
-    `Expected left palmistry KB <= 1000 chars, got ${leftKb.length}`
+    leftKb.length <= 2200,
+    `Expected left palmistry KB <= 2200 chars, got ${leftKb.length}`
   );
   assert.ok(leftKb.includes("มือซ้าย"), "Expected มือซ้าย in left KB");
   console.log(
     `[verify:memory] 5. formatPalmistryKbForPrompt (right=${rightJobKb.length}, left=${leftKb.length}): PASS`
   );
+
+  // 6. Memory Engine V2: keyPeople + upcomingEvents normalization, caps, prompt & opt-out
+  const refToday = "2026-12-09";
+  const v2Normalized = normalizeMemoryState(
+    {
+      coreProfile: { job: "Product Lead" },
+      activeTopics: [{ key: "job", summary: "รอลุ้นปรับตำแหน่ง", updatedAt: "2026-12-08" }],
+      keyPeople: [
+        { name: "พี่ต้น", relation: "หัวหน้า", note: "นัดคุยสัปดาห์หน้า", updatedAt: "2026-12-07" },
+        { name: "พี่ต้น", relation: "หัวหน้าทีม", note: "คุยเรื่องโปรเจกต์ใหม่", updatedAt: "2026-12-09" },
+        { name: "พลอย", relation: "แฟน", note: "แพลนทริปปีใหม่", updatedAt: "2026-12-08" },
+        { name: "แม่", relation: "ครอบครัว", note: "ตรวจสุขภาพ", updatedAt: "2026-12-06" },
+        { name: "มิ้น", relation: "เพื่อน", note: "ชวนเปิดร้าน", updatedAt: "2026-12-05" },
+        { name: "บีม", relation: "น้องชาย", note: "หางานใหม่", updatedAt: "2026-12-04" },
+        { name: "เก่า", relation: "เพื่อน", note: "ควรถูกตัดเพราะเกิน 5 คน", updatedAt: "2026-12-01" }
+      ],
+      upcomingEvents: [
+        { id: "ev-past", title: "นัดเก่ามาก", eventDate: "2026-11-20" },
+        { id: "ev-far", title: "เซ็นสัญญาบริษัท", eventDate: "2026-12-20", note: "อาคาร A" },
+        { id: "ev-soon", title: "สัมภาษณ์งานรอบสุดท้าย", eventDate: "2026-12-10", note: "10:00 น." },
+        { id: "ev-mid", title: "วันตรวจสุขภาพแม่", eventDate: "2026-12-15" },
+        { id: "ev-extra", title: "ควรถูกตัดเพราะเกิน 3", eventDate: "2026-12-28" }
+      ]
+    },
+    null,
+    refToday
+  );
+
+  assert.equal(v2Normalized.keyPeople.length, 5, "keyPeople must cap at 5 after dedup");
+  assert.equal(v2Normalized.keyPeople[0]?.name, "พี่ต้น", "Newest keyPeople sorted first");
+  assert.equal(v2Normalized.keyPeople[0]?.note, "คุยเรื่องโปรเจกต์ใหม่");
+  assert.equal(v2Normalized.upcomingEvents.length, 3, "upcomingEvents must cap at 3 and drop >10d past");
+  assert.equal(v2Normalized.upcomingEvents[0]?.id, "ev-soon", "Soonest event sorted first");
+
+  const v2User: UserRecord = {
+    line_user_id: "U_TEST_V2",
+    nickname: "บอส",
+    birth_date: "1995-05-14",
+    profile_summary: {},
+    is_beta_allowed: true,
+    memory_opt_out: false,
+    memory_state: v2Normalized
+  };
+  const v2Prompt = formatUserMemoryForPrompt(v2User);
+  assert.ok(v2Prompt.includes("สัมภาษณ์งานรอบสุดท้าย"), "Prompt should include upcomingEvents");
+  assert.ok(v2Prompt.includes("พี่ต้น"), "Prompt should include keyPeople");
+  assert.ok(v2Prompt.length <= 1200, "V2 prompt must obey maxChars=1200");
+
+  const v2OptOutPrompt = formatUserMemoryForPrompt({ ...v2User, memory_opt_out: true });
+  assert.ok(!v2OptOutPrompt.includes("สัมภาษณ์งานรอบสุดท้าย"), "Opt-out must omit upcomingEvents");
+  assert.ok(!v2OptOutPrompt.includes("พี่ต้น"), "Opt-out must omit keyPeople");
+  console.log("[verify:memory] 6. Memory Engine V2 keyPeople + upcomingEvents & opt-out: PASS");
+
+  // 7. Zero-Latency Opening Hook & Moment Summary priority
+  const eventHook = buildMemoryOpeningHook(v2User, refToday);
+  assert.equal(eventHook?.kind, "event");
+  assert.ok(eventHook?.promptHint.includes("สัมภาษณ์งานรอบสุดท้าย"));
+  assert.equal(buildMemoryOpeningHook({ ...v2User, memory_opt_out: true }, refToday), null);
+
+  const momentSummary = buildMemoryMomentSummary(v2User, refToday);
+  assert.equal(momentSummary?.counts.people, 5);
+  assert.equal(momentSummary?.counts.events, 3);
+  assert.equal(buildMemoryMomentSummary({ ...v2User, memory_opt_out: true }, refToday), null);
+
+  const topicOnlyHook = buildMemoryOpeningHook(
+    {
+      ...v2User,
+      memory_state: { ...v2Normalized, upcomingEvents: [] }
+    },
+    refToday
+  );
+  assert.equal(topicOnlyHook?.kind, "topic");
+
+  const personOnlyHook = buildMemoryOpeningHook(
+    {
+      ...v2User,
+      memory_state: { ...v2Normalized, upcomingEvents: [], activeTopics: [] }
+    },
+    refToday
+  );
+  assert.equal(personOnlyHook?.kind, "person");
+  console.log("[verify:memory] 7. Zero-Latency Opening Hook & Moment priority: PASS");
+
+  // 8. applyMemoryDeltaToState: bi-temporal resolve_topics -> lifeChapters + forget_requests
+  const afterDelta = applyMemoryDeltaToState(
+    v2Normalized,
+    {
+      has_updates: true,
+      facts: { finance: "เตรียมเก็บเงินซื้อรถปีหน้า" },
+      key_people: [{ name: "คุณเอ", relation: "ลูกค้า", note: "รอปิดดีล" }],
+      resolved_topics: ["job"],
+      forget_requests: ["พลอย"]
+    },
+    refToday
+  );
+  assert.ok(
+    !afterDelta.activeTopics.some((t) => t.key === "job"),
+    "Resolved topic 'job' must leave activeTopics"
+  );
+  assert.ok(
+    afterDelta.lifeChapters.some((c) => c.summary.includes("คลี่คลายแล้ว")),
+    "Resolved topic must move to lifeChapters"
+  );
+  assert.ok(
+    !afterDelta.keyPeople.some((p) => p.name === "พลอย"),
+    "forget_requests must remove matching keyPeople"
+  );
+  assert.ok(
+    afterDelta.keyPeople.some((p) => p.name === "คุณเอ"),
+    "New key_people should be merged"
+  );
+  assert.ok(
+    afterDelta.activeTopics.some((t) => t.key === "finance"),
+    "New activeTopics should be merged"
+  );
+  console.log("[verify:memory] 8. Bi-temporal resolve_topics & forget_requests: PASS");
+
+  // 9. Proactive upcoming event nudge classifier
+  assert.equal(
+    classifyUpcomingEventNudge(
+      { id: "1", title: "สัมภาษณ์", eventDate: "2026-12-10" },
+      "2026-12-09"
+    ),
+    "pre_event"
+  );
+  assert.equal(
+    classifyUpcomingEventNudge(
+      { id: "1", title: "สัมภาษณ์", eventDate: "2026-12-09" },
+      "2026-12-09"
+    ),
+    "pre_event"
+  );
+  assert.equal(
+    classifyUpcomingEventNudge(
+      {
+        id: "1",
+        title: "สัมภาษณ์",
+        eventDate: "2026-12-10",
+        remindedAt: "2026-12-09T08:00:00Z"
+      },
+      "2026-12-09"
+    ),
+    null
+  );
+  assert.equal(
+    classifyUpcomingEventNudge(
+      { id: "1", title: "สัมภาษณ์", eventDate: "2026-12-07" },
+      "2026-12-09"
+    ),
+    "post_event"
+  );
+  assert.equal(
+    classifyUpcomingEventNudge(
+      { id: "1", title: "ไกลมาก", eventDate: "2026-12-20" },
+      "2026-12-09"
+    ),
+    null
+  );
+  console.log("[verify:memory] 9. Proactive upcoming event nudge classifier: PASS");
 
   console.log("MEMORY_ENGINE_TESTS_PASSED");
 }

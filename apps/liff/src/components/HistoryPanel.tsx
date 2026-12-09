@@ -1,7 +1,9 @@
 import {
   AlertTriangle,
   Brain,
+  Calendar,
   Check,
+  CheckCircle2,
   Hand,
   History,
   Layers,
@@ -14,6 +16,7 @@ import {
   Sun,
   Trash2,
   User,
+  Users,
   X
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
@@ -132,10 +135,28 @@ interface MemoryStylePreferences {
   updatedAt?: string;
 }
 
+interface MemoryKeyPerson {
+  name: string;
+  relation: string;
+  note: string;
+  updatedAt: string;
+}
+
+interface MemoryUpcomingEvent {
+  id: string;
+  title: string;
+  eventDate: string;
+  note?: string;
+  remindedAt?: string | null;
+  checkedInAt?: string | null;
+}
+
 interface UserMemoryState {
   coreProfile: Record<string, string>;
   activeTopics: MemoryActiveTopic[];
   lifeChapters: MemoryLifeChapter[];
+  keyPeople?: MemoryKeyPerson[];
+  upcomingEvents?: MemoryUpcomingEvent[];
   stylePreferences: MemoryStylePreferences;
 }
 
@@ -617,7 +638,12 @@ export function HistoryPanel({
   };
 
   const handleDeleteMemoryItem = async (
-    section: "coreProfile" | "activeTopics" | "lifeChapters",
+    section:
+      | "coreProfile"
+      | "activeTopics"
+      | "lifeChapters"
+      | "keyPeople"
+      | "upcomingEvents",
     key: string
   ) => {
     if (!idToken || deletingMemoryKey) return;
@@ -640,6 +666,50 @@ export function HistoryPanel({
       } | null;
       if (!res.ok || !body?.ok || !body.state) {
         throw new Error(body?.error || `ลบความจำไม่สำเร็จ (${res.status})`);
+      }
+      setData((prev) => {
+        if (!prev) return prev;
+        const nextFlat: Record<string, unknown> = { ...body.state!.coreProfile };
+        for (const t of body.state!.activeTopics) {
+          if (!(t.key in nextFlat)) nextFlat[t.key] = t.summary;
+        }
+        return {
+          ...prev,
+          user: {
+            ...prev.user,
+            memory_state: body.state!,
+            profile_summary: nextFlat
+          }
+        };
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDeletingMemoryKey(null);
+    }
+  };
+
+  const handleResolveActiveTopic = async (topicKey: string) => {
+    if (!idToken || deletingMemoryKey) return;
+    const lockKey = `resolve:${topicKey}`;
+    setDeletingMemoryKey(lockKey);
+    setError(null);
+    try {
+      const res = await fetch("/api/sessions/memory/resolve-topic", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ key: topicKey })
+      });
+      const body = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        state?: UserMemoryState;
+        error?: string;
+      } | null;
+      if (!res.ok || !body?.ok || !body.state) {
+        throw new Error(body?.error || `ปิดเรื่องไม่สำเร็จ (${res.status})`);
       }
       setData((prev) => {
         if (!prev) return prev;
@@ -759,6 +829,8 @@ export function HistoryPanel({
   );
   const activeTopics = memState?.activeTopics ?? [];
   const lifeChapters = memState?.lifeChapters ?? [];
+  const keyPeople = memState?.keyPeople ?? [];
+  const upcomingEvents = memState?.upcomingEvents ?? [];
   const stylePref = memState?.stylePreferences ?? {};
   const memoryOptOut = Boolean(data?.user.memory_opt_out);
   const hasStructuredMemory = Boolean(memState);
@@ -911,12 +983,101 @@ export function HistoryPanel({
           {hasStructuredMemory ? (
             coreEntries.length === 0 &&
             activeTopics.length === 0 &&
-            lifeChapters.length === 0 ? (
+            lifeChapters.length === 0 &&
+            keyPeople.length === 0 &&
+            upcomingEvents.length === 0 ? (
               <p className="text-xs text-[#B0A2C6]">
                 ยังไม่มีเรื่องราวที่บันทึกไว้เพิ่มเติมจากการสนทนา
               </p>
             ) : (
               <div className="space-y-3">
+                {upcomingEvents.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#ECD29E]">
+                      <Calendar className="h-3.5 w-3.5" />
+                      วันนัด / เหตุการณ์สำคัญที่กำลังจะมาถึง
+                    </div>
+                    <ul className="space-y-1.5">
+                      {upcomingEvents.map((ev) => {
+                        const busy = deletingMemoryKey === `upcomingEvents:${ev.id}`;
+                        return (
+                          <li
+                            key={ev.id}
+                            className="flex items-start justify-between gap-2 rounded-xl border border-[#433263] bg-[#0B0712] px-3 py-2 text-xs leading-relaxed text-[#F5F0FA]"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="rounded-full bg-[#1E1530] px-2 py-0.5 text-[10px] font-semibold text-[#ECD29E] tabular-nums">
+                                  {formatShortBangkokDate(ev.eventDate)}
+                                </span>
+                                <span className="font-semibold text-[#F5F0FA]">{ev.title}</span>
+                              </div>
+                              {ev.note && (
+                                <p className="mt-0.5 break-words text-[#D9CFE8]">{ev.note}</p>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              aria-label={`ลบเหตุการณ์ ${ev.title}`}
+                              disabled={Boolean(deletingMemoryKey)}
+                              onClick={() => void handleDeleteMemoryItem("upcomingEvents", ev.id)}
+                              className="mt-0.5 shrink-0 rounded p-1 text-[#B0A2C6] transition hover:bg-[#27131D] hover:text-[#E07A85] disabled:opacity-40"
+                            >
+                              <X className={`h-3.5 w-3.5 ${busy ? "animate-pulse" : ""}`} />
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )}
+
+                {keyPeople.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#B0A2C6]">
+                      <Users className="h-3.5 w-3.5 text-[#ECD29E]" />
+                      คนสำคัญที่เคยพูดถึง
+                    </div>
+                    <ul className="space-y-1.5">
+                      {keyPeople.map((person) => {
+                        const busy = deletingMemoryKey === `keyPeople:${person.name}`;
+                        return (
+                          <li
+                            key={person.name}
+                            className="flex items-start justify-between gap-2 rounded-xl border border-[#2E2245] bg-[#0B0712] px-3 py-2 text-xs leading-relaxed text-[#F5F0FA]"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-semibold text-[#ECD29E]">{person.name}</span>
+                                <span className="rounded-full bg-[#1E1530] px-2 py-0.5 text-[10px] text-[#D9CFE8]">
+                                  {person.relation}
+                                </span>
+                                {person.updatedAt && (
+                                  <span className="text-[10px] text-[#B0A2C6] tabular-nums">
+                                    · {formatShortBangkokDate(person.updatedAt)}
+                                  </span>
+                                )}
+                              </div>
+                              {person.note && (
+                                <p className="mt-0.5 break-words text-[#D9CFE8]">{person.note}</p>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              aria-label={`ลบข้อมูล ${person.name}`}
+                              disabled={Boolean(deletingMemoryKey)}
+                              onClick={() => void handleDeleteMemoryItem("keyPeople", person.name)}
+                              className="mt-0.5 shrink-0 rounded p-1 text-[#B0A2C6] transition hover:bg-[#27131D] hover:text-[#E07A85] disabled:opacity-40"
+                            >
+                              <X className={`h-3.5 w-3.5 ${busy ? "animate-pulse" : ""}`} />
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )}
+
                 {coreEntries.length > 0 && (
                   <div className="space-y-1.5">
                     <div className="text-[11px] font-medium text-[#B0A2C6]">
@@ -958,6 +1119,7 @@ export function HistoryPanel({
                     <ul className="space-y-1.5">
                       {activeTopics.map((item) => {
                         const busy = deletingMemoryKey === `activeTopics:${item.key}`;
+                        const resolving = deletingMemoryKey === `resolve:${item.key}`;
                         return (
                           <li
                             key={item.key}
@@ -976,17 +1138,28 @@ export function HistoryPanel({
                               </div>
                               <p className="mt-0.5 break-words text-[#D9CFE8]">{item.summary}</p>
                             </div>
-                            <button
-                              type="button"
-                              aria-label={`ลบหัวข้อ ${TOPIC_LABEL_MAP[item.key] ?? item.key}`}
-                              disabled={Boolean(deletingMemoryKey)}
-                              onClick={() =>
-                                void handleDeleteMemoryItem("activeTopics", item.key)
-                              }
-                              className="mt-0.5 shrink-0 rounded p-1 text-[#B0A2C6] transition hover:bg-[#27131D] hover:text-[#E07A85] disabled:opacity-40"
-                            >
-                              <X className={`h-3.5 w-3.5 ${busy ? "animate-pulse" : ""}`} />
-                            </button>
+                            <div className="mt-0.5 flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={Boolean(deletingMemoryKey)}
+                                onClick={() => void handleResolveActiveTopic(item.key)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-[#6EC29C]/35 bg-[#132B24] px-2 py-1 text-[10px] font-medium text-[#6EC29C] transition hover:bg-[#193A30] disabled:opacity-40"
+                              >
+                                <CheckCircle2 className={`h-3 w-3 ${resolving ? "animate-pulse" : ""}`} />
+                                คลี่คลายแล้ว
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`ลบหัวข้อ ${TOPIC_LABEL_MAP[item.key] ?? item.key}`}
+                                disabled={Boolean(deletingMemoryKey)}
+                                onClick={() =>
+                                  void handleDeleteMemoryItem("activeTopics", item.key)
+                                }
+                                className="rounded p-1 text-[#B0A2C6] transition hover:bg-[#27131D] hover:text-[#E07A85] disabled:opacity-40"
+                              >
+                                <X className={`h-3.5 w-3.5 ${busy ? "animate-pulse" : ""}`} />
+                              </button>
+                            </div>
                           </li>
                         );
                       })}

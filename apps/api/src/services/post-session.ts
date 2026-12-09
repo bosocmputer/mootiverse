@@ -10,6 +10,7 @@ import {
 } from "./line.js";
 import {
   type ExtractedMemory,
+  getBangkokDateIso,
   incrementSessionsSinceCompaction,
   mergeUserMemory
 } from "./memory.js";
@@ -502,10 +503,12 @@ async function extractPalmistrySessionMemory(params: {
     return null;
   }
 
+  const todayBangkok = getBangkokDateIso();
   const prompt = [
-    "สกัดเฉพาะข้อเท็จจริงชีวิตจริงที่ลูกดวงบอกเองในข้อความผู้ใช้เท่านั้น (เช่น ชื่อเล่น วันเกิด งานที่ทำ ปัญหาชีวิต เรื่องความรัก การเงิน สุขภาพ ครอบครัว เป้าหมาย)",
-    "ห้ามเดา ห้ามแต่งเรื่อง ห้ามบันทึกคำทำนายของหมอดู และห้ามบันทึกข้อความเกี่ยวกับการใช้งานแอป/สแกนลายมือ/เปิดไพ่/ทดสอบระบบ หรือคำที่เสียงพูดเพี้ยนเป็นความจำส่วนตัว",
+    `สกัดเฉพาะข้อเท็จจริงชีวิตจริงที่ลูกดวงบอกเองในข้อความผู้ใช้เท่านั้น (วันที่ปัจจุบัน Asia/Bangkok: ${todayBangkok})`,
+    "ห้ามเดา ห้ามแต่งเรื่อง ห้ามบันทึกคำทำนายของหมอดู (Prediction ≠ Fact) ห้ามเก็บข้อมูลวินิจฉัยโรคเชิงการแพทย์หรือเลขประจำตัว/รหัสผ่าน และห้ามบันทึกเรื่องใช้งานแอป/สแกนลายมือ/เปิดไพ่/ทดสอบระบบ",
     "หากผู้ใช้บอกวันเกิดเป็นปี พ.ศ. ให้แปลงเป็น ค.ศ. (พ.ศ. ลบ 543) ในรูปแบบ YYYY-MM-DD (ถ้าไม่ทราบรอบปีที่แน่ชัดให้ใส่ null)",
+    "หากผู้ใช้เอ่ยถึงคนสำคัญ (ชื่อ/ความสัมพันธ์) ให้ใส่ใน key_people, หากระบุวันนัดสำคัญที่มีวันที่จริงชัดเจนให้ใส่ใน upcoming_events, หากบอกว่าเรื่องเก่าคลี่คลายแล้วให้ใส่ใน resolved_topics, หากสั่งให้ลืมเรื่องใดให้ใส่ใน forget_requests",
     `ความจำเดิมของลูกดวง: ${JSON.stringify({
       nickname: params.nickname,
       birth_date: params.birthDate,
@@ -522,7 +525,11 @@ async function extractPalmistrySessionMemory(params: {
       facts: {
         "<เลือกใช้เฉพาะคีย์: current_concern | job | love | finance | health | family | interest | relationship | goal>":
           "<รายละเอียดภาษาไทยสั้นกระชับ>"
-      }
+      },
+      key_people: [{ name: "", relation: "", note: "" }],
+      upcoming_events: [{ title: "", event_date: "YYYY-MM-DD", note: "" }],
+      resolved_topics: [],
+      forget_requests: []
     })
   ]
     .filter(Boolean)
@@ -539,7 +546,7 @@ async function extractPalmistrySessionMemory(params: {
     config: {
       responseMimeType: "application/json",
       temperature: 0.1,
-      maxOutputTokens: 250,
+      maxOutputTokens: 360,
       thinkingConfig
     }
   });
@@ -772,10 +779,11 @@ async function processPostSessionInternal(
           .join("\n")
       : "(ไม่มีข้อความสนทนา)";
 
+  const todayBangkok = getBangkokDateIso();
   const prompt = (
     isPalmWithoutAnalysis
       ? [
-          `ช่วยสรุปบทสนทนาจากสายเสียงห้องดูลายมือของ '${tellerLabel}' (ยังไม่ได้สแกนภาพฝ่ามือในรอบนี้) และสกัดข้อมูลสำคัญของลูกดวงเพื่อจำไว้ในครั้งถัดไป`,
+          `ช่วยสรุปบทสนทนาจากสายเสียงห้องดูลายมือของ '${tellerLabel}' (ยังไม่ได้สแกนภาพฝ่ามือในรอบนี้) และสกัดข้อมูลสำคัญของลูกดวงเพื่อจำไว้ในครั้งถัดไป (วันนี้ ${todayBangkok})`,
           `ความจำเดิมของลูกดวง: ${JSON.stringify({
             nickname: row.nickname,
             birth_date: row.birth_date,
@@ -797,13 +805,17 @@ async function processPostSessionInternal(
               facts: {
                 "<เลือกใช้เฉพาะคีย์: current_concern | job | love | finance | health | family | interest | relationship | goal>":
                   "<ข้อเท็จจริงสั้นกระชับที่ผู้ใช้พูดเอง (ถ้ามี)>"
-              }
+              },
+              key_people: [{ name: "", relation: "", note: "" }],
+              upcoming_events: [{ title: "", event_date: "YYYY-MM-DD", note: "" }],
+              resolved_topics: [],
+              forget_requests: []
             }
           }),
-          "กติกา: อย่าเดาวันเกิดหรือข้อเท็จจริงที่ไม่ได้พูด ห้ามแต่งเรื่องว่ามีการเปิดไพ่หรือวิเคราะห์เส้นลายมือ 4 เส้นหากยังไม่มีการสแกนฝ่ามือในบทสนทนา ถ้าไม่มีข้อมูลใหม่ให้ใส่ facts เป็น {} และส่งคืน JSON ล้วน"
+          "กติกา: อย่าเดาวันเกิดหรือข้อเท็จจริงที่ไม่ได้พูด ห้ามบันทึกคำทำนายของหมอดูหรือข้อมูลการแพทย์อ่อนไหวลงใน facts/key_people/upcoming_events (แยก Fact ออกจาก Prediction ขาด) ห้ามแต่งเรื่องว่ามีการเปิดไพ่หรือวิเคราะห์เส้นลายมือหากยังไม่มีการสแกนฝ่ามือในบทสนทนา ถ้าไม่มีข้อมูลใหม่ให้ใส่ facts เป็น {} และ array ว่าง"
         ]
       : [
-          `ช่วยสรุปผลการดูดวงจากเซสชันกับ '${tellerLabel}' และสกัดข้อมูลสำคัญของลูกดวงเพื่อจำไว้ในครั้งถัดไป`,
+          `ช่วยสรุปผลการดูดวงจากเซสชันกับ '${tellerLabel}' และสกัดข้อมูลสำคัญของลูกดวงเพื่อจำไว้ในครั้งถัดไป (วันนี้ ${todayBangkok})`,
           `ความจำเดิมของลูกดวง: ${JSON.stringify({
             nickname: row.nickname,
             birth_date: row.birth_date,
@@ -826,10 +838,14 @@ async function processPostSessionInternal(
               facts: {
                 "<เลือกใช้เฉพาะคีย์: current_concern | job | love | finance | health | family | interest | relationship | goal>":
                   "<ข้อเท็จจริงสั้นกระชับที่ผู้ใช้พูดเอง (ถ้ามี)>"
-              }
+              },
+              key_people: [{ name: "", relation: "", note: "" }],
+              upcoming_events: [{ title: "", event_date: "YYYY-MM-DD", note: "" }],
+              resolved_topics: [],
+              forget_requests: []
             }
           }),
-          "กติกา: อย่าเดาวันเกิดหรือข้อเท็จจริงที่ไม่ได้พูด (ถ้าผู้ใช้บอกแค่วัน/เดือนแต่ไม่บอกปีเกิด อย่าเดาปี ให้ใส่ null) ห้ามแต่งเรื่องว่ามีการเปิดไพ่หากไพ่ที่เปิดระบุว่า 'ยังไม่ได้เปิดไพ่' | สำหรับ memory_updates.facts ให้สกัดเฉพาะข้อเท็จจริงส่วนตัวที่ลูกดวงเล่าเองในบทสนทนาเท่านั้น ห้ามนำคำทำนายจากหน้าไพ่ของหมอดู หรือเรื่องการใช้งานแอป/ทดสอบระบบ/คำเสียงเพี้ยนมาใส่ใน facts เด็ดขาด ถ้าไม่มีข้อมูลชีวิตใหม่ให้ใส่ {} และส่งคืน JSON ล้วน"
+          "กติกา: อย่าเดาวันเกิดหรือข้อเท็จจริงที่ไม่ได้พูด (ถ้าผู้ใช้บอกแค่วัน/เดือนแต่ไม่บอกปีเกิด อย่าเดาปี ให้ใส่ null) ห้ามแต่งเรื่องว่ามีการเปิดไพ่หากไพ่ที่เปิดระบุว่า 'ยังไม่ได้เปิดไพ่' | สำหรับ memory_updates ให้สกัดเฉพาะข้อเท็จจริงส่วนตัว คนสำคัญ วันนัดจริง เรื่องที่จบแล้ว และคำสั่งให้ลืมที่ลูกดวงเล่าเองในบทสนทนาเท่านั้น ห้ามนำคำทำนายจากหน้าไพ่ของหมอดู ข้อมูลโรคอ่อนไหว หรือเรื่องการใช้งานแอปมาใส่เด็ดขาด ถ้าไม่มีข้อมูลชีวิตใหม่ให้ใส่ {} และ array ว่าง"
         ]
   ).join("\n");
 
@@ -844,7 +860,7 @@ async function processPostSessionInternal(
     config: {
       responseMimeType: "application/json",
       temperature: 0.3,
-      maxOutputTokens: 650,
+      maxOutputTokens: 780,
       thinkingConfig
     }
   });

@@ -57,6 +57,8 @@ interface AdminUserMemoryState {
   coreProfile: Record<string, string>;
   activeTopics: Array<{ key: string; summary: string; updatedAt: string }>;
   lifeChapters: Array<{ period: string; summary: string }>;
+  keyPeople?: Array<{ name: string; relation: string; note: string; updatedAt: string }>;
+  upcomingEvents?: Array<{ id: string; title: string; eventDate: string; note?: string }>;
   stylePreferences: {
     tone?: "warm_gentle" | "balanced" | "direct_candid";
     detailLevel?: "concise" | "balanced" | "detailed";
@@ -2389,6 +2391,47 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
                             </span>
                           </div>
                           <p className="mt-0.5 text-[#D9CFE8]">{topic.summary}</p>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                <div className="rounded-xl bg-[#0B0712] p-3">
+                  <div className="font-semibold text-[#ECD29E]">Upcoming Events</div>
+                  {!memoryDetail.state.upcomingEvents?.length ? (
+                    <p className="mt-1 text-[#B0A2C6]">ยังไม่มีวันนัดสำคัญ</p>
+                  ) : (
+                    <ul className="mt-1.5 space-y-1.5">
+                      {memoryDetail.state.upcomingEvents.map((ev) => (
+                        <li
+                          key={ev.id}
+                          className="rounded-lg border border-[#2E2245] bg-[#140E20] px-2.5 py-1.5 text-[#D9CFE8]"
+                        >
+                          <span className="font-semibold text-[#ECD29E]">{ev.eventDate}: </span>
+                          {ev.title}
+                          {ev.note ? ` (${ev.note})` : ""}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                <div className="rounded-xl bg-[#0B0712] p-3">
+                  <div className="font-semibold text-[#ECD29E]">Key People</div>
+                  {!memoryDetail.state.keyPeople?.length ? (
+                    <p className="mt-1 text-[#B0A2C6]">ยังไม่มีข้อมูลคนสำคัญ</p>
+                  ) : (
+                    <ul className="mt-1.5 space-y-1.5">
+                      {memoryDetail.state.keyPeople.map((p) => (
+                        <li
+                          key={p.name}
+                          className="rounded-lg border border-[#2E2245] bg-[#140E20] px-2.5 py-1.5 text-[#D9CFE8]"
+                        >
+                          <span className="font-semibold text-[#ECD29E]">
+                            {p.name} ({p.relation})
+                          </span>
+                          {p.note ? `: ${p.note}` : ""}
                         </li>
                       ))}
                     </ul>

@@ -58,6 +58,19 @@ interface LastDisciplineReading {
   handSide?: "right" | "left" | null;
 }
 
+interface MemoryMomentData {
+  kind: "event" | "topic" | "person" | "style";
+  topicKey?: string;
+  summary: string;
+  provenance: string;
+  styleLabel?: string | null;
+  counts: {
+    topics: number;
+    people: number;
+    events: number;
+  };
+}
+
 interface MeStatus {
   isAdmin: boolean;
   isBetaAllowed: boolean;
@@ -85,6 +98,8 @@ interface MeStatus {
     tarot: LastDisciplineReading | null;
     byDiscipline?: Record<string, LastDisciplineReading>;
   };
+  memoryOptOut?: boolean;
+  memoryMoment?: MemoryMomentData | null;
 }
 
 function formatDaysAgoTh(daysAgo: number): string {
@@ -141,6 +156,7 @@ export function App() {
   const [logsOpen, setLogsOpen] = useState(false);
   const [portraitBroken, setPortraitBroken] = useState(false);
   const [meStatus, setMeStatus] = useState<MeStatus | null>(null);
+  const [resolvingMemoryMoment, setResolvingMemoryMoment] = useState(false);
   const isAdmin = meStatus?.isAdmin ?? false;
   const [roomMode, setRoomMode] = useState<"voice" | "text" | "palm">(() => {
     const params = new URLSearchParams(window.location.search);
@@ -197,7 +213,9 @@ export function App() {
           user: data.user,
           quota: data.quota ?? { used: 0, limit: 2, remaining: 2, exhausted: false },
           globalQuota: data.globalQuota,
-          lastReadings: data.lastReadings
+          lastReadings: data.lastReadings,
+          memoryOptOut: Boolean(data.memoryOptOut),
+          memoryMoment: data.memoryMoment ?? null
         };
         setMeStatus(normalized);
         const requestedTab = new URLSearchParams(window.location.search).get("tab");
@@ -217,6 +235,30 @@ export function App() {
       refreshMeStatus();
     }
   }, [activeTab, refreshMeStatus, room.status]);
+
+  const handleResolveMemoryMoment = useCallback(async () => {
+    const topicKey = meStatus?.memoryMoment?.topicKey;
+    const token = liffEnv.idToken;
+    if (!topicKey || !token || resolvingMemoryMoment) return;
+    setResolvingMemoryMoment(true);
+    try {
+      const res = await fetch("/api/sessions/memory/resolve-topic", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ key: topicKey })
+      });
+      if (res.ok) {
+        refreshMeStatus();
+      }
+    } catch {
+      // Ignore transient network errors
+    } finally {
+      setResolvingMemoryMoment(false);
+    }
+  }, [liffEnv.idToken, meStatus?.memoryMoment?.topicKey, refreshMeStatus, resolvingMemoryMoment]);
 
   useEffect(() => {
     const sid = room.lastEndedSessionId;
@@ -1175,6 +1217,47 @@ export function App() {
                     </section>
                   );
                 })()}
+
+                {/* Visible Memory Moment Strip (Provenance + 1-Tap Resolve / Manage) */}
+                {meStatus?.memoryMoment && !meStatus?.memoryOptOut && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#2E2245] bg-[#140E20]/90 px-3.5 py-2.5 text-left">
+                    <div className="flex min-w-0 flex-1 items-start gap-2">
+                      <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#ECD29E]" />
+                      <div className="min-w-0 flex-1 text-[11px] leading-snug">
+                        <div className="truncate font-medium text-[#F5F0FA]">
+                          {activeTeller.shortName}จำเรื่อง "{meStatus.memoryMoment.summary}"
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-[#B0A2C6]">
+                          <span>{meStatus.memoryMoment.provenance}</span>
+                          {meStatus.memoryMoment.styleLabel && (
+                            <span>· {meStatus.memoryMoment.styleLabel}</span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {meStatus.memoryMoment.kind === "topic" &&
+                        meStatus.memoryMoment.topicKey && (
+                          <button
+                            type="button"
+                            disabled={resolvingMemoryMoment}
+                            onClick={() => void handleResolveMemoryMoment()}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#6EC29C]/40 bg-[#132B24] px-2 py-1 text-[10px] font-medium text-[#6EC29C] transition hover:bg-[#193A30] disabled:opacity-50"
+                          >
+                            <CheckCircle2 className="h-3 w-3" />
+                            คลี่คลายแล้ว
+                          </button>
+                        )}
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab("history")}
+                        className="rounded-lg border border-[#2E2245] bg-[#1E1530] px-2 py-1 text-[10px] font-medium text-[#ECD29E] transition hover:border-[#D4AF6A]"
+                      >
+                        จัดการ
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* Quota / Beta Access Warning */}
                 {blockedReason && (

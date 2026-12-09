@@ -14,9 +14,11 @@ import {
   buildDailyHoroscopeFlexMessage,
   buildDailyHoroscopePickFlexMessage,
   buildFollowUpFlexMessage,
+  buildUpcomingEventNudgeFlexMessage,
   type LineFlexMessage,
   pushLineMessages
 } from "./line.js";
+import { normalizeMemoryState, type UpcomingEventItem } from "./memory.js";
 import { getLatestReadingsByDiscipline } from "./sessions.js";
 
 export interface UserNotificationPrefs {
@@ -563,10 +565,144 @@ async function runFollowUpTick(): Promise<void> {
   }
 }
 
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+function parseIsoDayUtcMs(iso: string): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim());
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const ms = Date.UTC(y, mo - 1, d);
+  const dt = new Date(ms);
+  if (
+    dt.getUTCFullYear() !== y ||
+    dt.getUTCMonth() !== mo - 1 ||
+    dt.getUTCDate() !== d
+  ) {
+    return null;
+  }
+  return ms;
+}
+
+export function classifyUpcomingEventNudge(
+  event: UpcomingEventItem,
+  todayIso: string
+): "pre_event" | "post_event" | null {
+  const evMs = parseIsoDayUtcMs(event.eventDate);
+  const todayMs = parseIsoDayUtcMs(todayIso);
+  if (evMs === null || todayMs === null) return null;
+
+  const diffDays = Math.round((evMs - todayMs) / MS_PER_DAY);
+  if ((diffDays === 1 || diffDays === 0) && !event.remindedAt) {
+    return "pre_event";
+  }
+  if (diffDays === -2 && !event.checkedInAt) {
+    return "post_event";
+  }
+  return null;
+}
+
+async function runUpcomingEventNudgeTick(todayIso: string): Promise<void> {
+  const pool = getPool();
+  const candidates = await pool.query<{
+    line_user_id: string;
+    nickname: string | null;
+    birth_date: string | null;
+    memory_state: unknown;
+    profile_summary: Record<string, unknown> | null;
+  }>(
+    `select
+       line_user_id,
+       nickname,
+       birth_date::text as birth_date,
+       memory_state,
+       profile_summary
+     from public.users
+     where is_beta_allowed = true
+       and coalesce(notifications_enabled, true) = true
+       and coalesce(memory_opt_out, false) = false
+       and coalesce(consecutive_ignored_pushes, 0) < 2
+       and jsonb_typeof(memory_state->'upcomingEvents') = 'array'
+       and jsonb_array_length(memory_state->'upcomingEvents') > 0
+     order by updated_at asc
+     limit 30`
+  );
+
+  for (const row of candidates.rows) {
+    const state = normalizeMemoryState(
+      row.memory_state,
+      row.profile_summary,
+      todayIso
+    );
+    if (state.upcomingEvents.length === 0) continue;
+
+    let targetIndex = -1;
+    let nudgeKind: "pre_event" | "post_event" | null = null;
+    for (let i = 0; i < state.upcomingEvents.length; i += 1) {
+      const kind = classifyUpcomingEventNudge(state.upcomingEvents[i]!, todayIso);
+      if (kind) {
+        targetIndex = i;
+        nudgeKind = kind;
+        break;
+      }
+    }
+
+    if (targetIndex < 0 || !nudgeKind) continue;
+    const ev = state.upcomingEvents[targetIndex]!;
+    const evDateInfo = getBangkokDateInfo(
+      new Date(`${ev.eventDate}T12:00:00+07:00`)
+    );
+    const lucky =
+      nudgeKind === "pre_event"
+        ? getLuckyColorsForDate(ev.eventDate, row.birth_date)
+        : null;
+
+    const flex = buildUpcomingEventNudgeFlexMessage({
+      kind: nudgeKind,
+      nickname: row.nickname,
+      eventTitle: ev.title,
+      eventDateTh: evDateInfo.formattedDateTh,
+      luckyColors: lucky
+        ? Array.from(new Set([lucky.luckyColors.work, lucky.luckyColors.money].filter(Boolean)))
+        : undefined,
+      liffUrl: env.PUBLIC_LIFF_URL
+    });
+
+    const pushRes = await pushLineMessages(row.line_user_id, [flex]);
+    if (pushRes.sent) {
+      const stampedAt = new Date().toISOString();
+      const updatedEvents = state.upcomingEvents.map((item, idx) => {
+        if (idx !== targetIndex) return item;
+        return nudgeKind === "pre_event"
+          ? { ...item, remindedAt: stampedAt }
+          : { ...item, checkedInAt: stampedAt };
+      });
+      const nextState = {
+        ...state,
+        upcomingEvents: updatedEvents
+      };
+      await pool.query(
+        `update public.users
+         set memory_state = $2::jsonb,
+             consecutive_ignored_pushes = coalesce(consecutive_ignored_pushes, 0) + 1,
+             updated_at = now()
+         where line_user_id = $1`,
+        [row.line_user_id, JSON.stringify(nextState)]
+      );
+    } else if (pushRes.error) {
+      console.warn(
+        `[Retention] Event nudge skipped for ${row.line_user_id}: ${pushRes.error}`
+      );
+    }
+  }
+}
+
 /**
  * Periodic retention scheduler checking Bangkok wall-clock windows:
  * - 07:30-09:00: Opt-in daily horoscope + lucky shirt colors
  * - 08:30-10:00: Annual birthday card
+ * - 08:00-10:30 & 19:00-20:30: Pre-event / post-event milestone nudges
  * - 19:30-20:30: 5-day post-reading personalized follow-up (max 1/week, 2-strike auto-pause)
  */
 export async function runRetentionTick(): Promise<void> {
@@ -589,6 +725,16 @@ export async function runRetentionTick(): Promise<void> {
       (nowBkk.hour === 8 && nowBkk.minute >= 30) || nowBkk.hour === 9;
     if (settings.enable_birthday_push && inBirthdayWindow) {
       await runBirthdayTick(nowBkk.month, nowBkk.day, nowBkk.year);
+    }
+
+    const inEventNudgeWindow =
+      nowBkk.hour === 8 ||
+      nowBkk.hour === 9 ||
+      (nowBkk.hour === 10 && nowBkk.minute <= 30) ||
+      nowBkk.hour === 19 ||
+      (nowBkk.hour === 20 && nowBkk.minute <= 30);
+    if (settings.enable_followup_push && inEventNudgeWindow) {
+      await runUpcomingEventNudgeTick(nowBkk.dateIso);
     }
 
     const inEveningWindow =

@@ -11,11 +11,28 @@ export interface ActiveTopicItem {
   key: string;
   summary: string;
   updatedAt: string;
+  status?: "active" | "resolved";
 }
 
 export interface LifeChapterItem {
   period: string;
   summary: string;
+}
+
+export interface KeyPersonItem {
+  name: string;
+  relation: string;
+  note: string;
+  updatedAt: string;
+}
+
+export interface UpcomingEventItem {
+  id: string;
+  title: string;
+  eventDate: string;
+  note?: string;
+  remindedAt?: string | null;
+  checkedInAt?: string | null;
 }
 
 export interface UserStylePreferences {
@@ -32,6 +49,8 @@ export interface UserMemoryState {
   coreProfile: Record<string, string>;
   activeTopics: ActiveTopicItem[];
   lifeChapters: LifeChapterItem[];
+  keyPeople: KeyPersonItem[];
+  upcomingEvents: UpcomingEventItem[];
   stylePreferences: UserStylePreferences;
 }
 
@@ -112,6 +131,7 @@ const ACTIVE_TOPIC_ONLY_LEGACY_KEYS = new Set<string>([
 ]);
 
 const MAX_ACTIVE_TOPIC_AGE_DAYS = 75;
+const MAX_UPCOMING_EVENT_PAST_DAYS = 10;
 const BANGKOK_OFFSET_MS = 7 * 60 * 60 * 1000;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
@@ -192,6 +212,26 @@ function formatShortThaiDate(dateIso: string): string {
   return monthLabel ? `${day} ${monthLabel}` : dateIso;
 }
 
+function formatThaiChapterPeriod(dateIso: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateIso);
+  if (!match) return dateIso.slice(0, 24);
+  const yearCe = Number(match[1]);
+  const monthIdx = Number(match[2]) - 1;
+  const monthLabel = THAI_SHORT_MONTHS[monthIdx];
+  const beShort = String((yearCe + 543) % 100).padStart(2, "0");
+  return monthLabel ? `${monthLabel} ${beShort}` : dateIso.slice(0, 24);
+}
+
+function buildEventId(eventDate: string, title: string): string {
+  const asciiSlug = title
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, "-")
+    .replace(/[^a-z0-9ก-๙_-]/giu, "")
+    .slice(0, 24);
+  return `${eventDate}:${asciiSlug || "event"}`;
+}
+
 function canonicalMemoryKey(rawKey: string): string {
   const cleaned = rawKey.trim().toLowerCase();
   return KEY_ALIASES[cleaned] ?? cleaned;
@@ -257,6 +297,12 @@ function hasAnyStructuredEntries(raw: Record<string, unknown>): boolean {
   if (Array.isArray(raw.lifeChapters) && raw.lifeChapters.length > 0) {
     return true;
   }
+  if (Array.isArray(raw.keyPeople) && raw.keyPeople.length > 0) {
+    return true;
+  }
+  if (Array.isArray(raw.upcomingEvents) && raw.upcomingEvents.length > 0) {
+    return true;
+  }
   if (
     isPlainObject(raw.stylePreferences) &&
     Object.keys(raw.stylePreferences).length > 0
@@ -268,9 +314,13 @@ function hasAnyStructuredEntries(raw: Record<string, unknown>): boolean {
 
 export function normalizeMemoryState(
   rawState: unknown,
-  legacyProfileSummary?: Record<string, unknown> | null
+  legacyProfileSummary?: Record<string, unknown> | null,
+  referenceDateIso?: string
 ): UserMemoryState {
-  const todayBangkok = getBangkokDateIso();
+  const todayBangkok =
+    referenceDateIso && parseIsoDateUtcMs(referenceDateIso) !== null
+      ? referenceDateIso
+      : getBangkokDateIso();
   const todayMs = parseIsoDateUtcMs(todayBangkok) ?? Date.now();
 
   const rawObj = isPlainObject(rawState) ? rawState : {};
@@ -280,6 +330,8 @@ export function normalizeMemoryState(
   const coreProfile: Record<string, string> = {};
   const topicMap = new Map<string, ActiveTopicItem>();
   const lifeChapters: LifeChapterItem[] = [];
+  const peopleMap = new Map<string, KeyPersonItem>();
+  const eventMap = new Map<string, UpcomingEventItem>();
   let stylePreferences: UserStylePreferences = {};
 
   if (shouldHydrateFromLegacy && isPlainObject(legacyProfileSummary)) {
@@ -328,6 +380,7 @@ export function normalizeMemoryState(
     if (Array.isArray(rawObj.activeTopics)) {
       for (const item of rawObj.activeTopics) {
         if (!isPlainObject(item)) continue;
+        if (item.status === "resolved") continue;
         if (typeof item.key !== "string" || typeof item.summary !== "string") {
           continue;
         }
@@ -348,7 +401,8 @@ export function normalizeMemoryState(
           topicMap.set(canonical, {
             key: canonical,
             summary,
-            updatedAt
+            updatedAt,
+            status: "active"
           });
         }
       }
@@ -368,6 +422,73 @@ export function normalizeMemoryState(
       }
     }
 
+    if (Array.isArray(rawObj.keyPeople)) {
+      for (const item of rawObj.keyPeople) {
+        if (!isPlainObject(item)) continue;
+        if (typeof item.name !== "string") continue;
+        const name = item.name.trim().slice(0, 32);
+        if (!name) continue;
+        const relation =
+          typeof item.relation === "string" && item.relation.trim().length > 0
+            ? item.relation.trim().slice(0, 32)
+            : "คนใกล้ตัว";
+        const note =
+          typeof item.note === "string" ? item.note.trim().slice(0, 100) : "";
+        const updatedAt = normalizeDateIso(item.updatedAt, todayBangkok);
+        const dedupeKey = name.toLowerCase();
+        const existing = peopleMap.get(dedupeKey);
+        if (!existing || updatedAt >= existing.updatedAt) {
+          peopleMap.set(dedupeKey, {
+            name,
+            relation,
+            note,
+            updatedAt
+          });
+        }
+      }
+    }
+
+    if (Array.isArray(rawObj.upcomingEvents)) {
+      for (const item of rawObj.upcomingEvents) {
+        if (!isPlainObject(item)) continue;
+        if (typeof item.title !== "string" || typeof item.eventDate !== "string") {
+          continue;
+        }
+        const title = item.title.trim().slice(0, 64);
+        const eventDate = item.eventDate.trim().slice(0, 10);
+        const eventMs = parseIsoDateUtcMs(eventDate);
+        if (!title || eventMs === null) continue;
+        if ((todayMs - eventMs) / MS_PER_DAY > MAX_UPCOMING_EVENT_PAST_DAYS) {
+          continue;
+        }
+        const id =
+          typeof item.id === "string" && item.id.trim().length > 0
+            ? item.id.trim().slice(0, 48)
+            : buildEventId(eventDate, title);
+        const note =
+          typeof item.note === "string" && item.note.trim().length > 0
+            ? item.note.trim().slice(0, 100)
+            : undefined;
+        const remindedAt =
+          typeof item.remindedAt === "string" && item.remindedAt.trim().length > 0
+            ? item.remindedAt.trim().slice(0, 40)
+            : null;
+        const checkedInAt =
+          typeof item.checkedInAt === "string" && item.checkedInAt.trim().length > 0
+            ? item.checkedInAt.trim().slice(0, 40)
+            : null;
+
+        eventMap.set(id, {
+          id,
+          title,
+          eventDate,
+          ...(note ? { note } : {}),
+          ...(remindedAt ? { remindedAt } : {}),
+          ...(checkedInAt ? { checkedInAt } : {})
+        });
+      }
+    }
+
     stylePreferences = normalizeStylePreferences(rawObj.stylePreferences);
   }
 
@@ -375,10 +496,20 @@ export function normalizeMemoryState(
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     .slice(0, 5);
 
+  const keyPeople = Array.from(peopleMap.values())
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, 5);
+
+  const upcomingEvents = Array.from(eventMap.values())
+    .sort((a, b) => a.eventDate.localeCompare(b.eventDate))
+    .slice(0, 3);
+
   return {
     coreProfile,
     activeTopics,
     lifeChapters,
+    keyPeople,
+    upcomingEvents,
     stylePreferences
   };
 }
@@ -507,9 +638,16 @@ export function formatUserMemoryForPrompt(
   const styleLines = includeStyle
     ? formatStylePreferencesLines(state.stylePreferences)
     : [];
+  const eventLines = state.upcomingEvents.map((e) => {
+    const notePart = e.note ? ` (${e.note})` : "";
+    return `- ${formatShortThaiDate(e.eventDate)}: ${e.title}${notePart}`;
+  });
   const topicLines = state.activeTopics.map(
     (t) =>
       `- ${TOPIC_LABELS_TH[t.key] ?? t.key} (${formatShortThaiDate(t.updatedAt)}): ${t.summary}`
+  );
+  const peopleLines = state.keyPeople.map(
+    (p) => `- ${p.name} (${p.relation}): ${p.note || "คนสำคัญที่พูดถึง"}`
   );
   const coreLines = Object.entries(state.coreProfile).map(
     ([k, v]) => `- ${CORE_LABELS_TH[k] ?? k}: ${v}`
@@ -521,7 +659,9 @@ export function formatUserMemoryForPrompt(
   if (
     headerLines.length === 0 &&
     styleLines.length === 0 &&
+    eventLines.length === 0 &&
     topicLines.length === 0 &&
+    peopleLines.length === 0 &&
     coreLines.length === 0 &&
     chapterLines.length === 0
   ) {
@@ -552,8 +692,22 @@ export function formatUserMemoryForPrompt(
     chunks,
     totalLen,
     maxChars,
+    "นัด/วันสำคัญที่กำลังจะมาถึง:",
+    eventLines
+  );
+  totalLen = appendSectionWithBudget(
+    chunks,
+    totalLen,
+    maxChars,
     "เรื่องที่กำลังติดตามล่าสุด:",
     topicLines
+  );
+  totalLen = appendSectionWithBudget(
+    chunks,
+    totalLen,
+    maxChars,
+    "คนสำคัญที่ลูกดวงเอ่ยถึง:",
+    peopleLines
   );
   totalLen = appendSectionWithBudget(
     chunks,
@@ -572,6 +726,166 @@ export function formatUserMemoryForPrompt(
 
   const rendered = chunks.join("\n");
   return rendered.length <= maxChars ? rendered : rendered.slice(0, maxChars);
+}
+
+export interface MemoryOpeningHook {
+  kind: "event" | "topic" | "person";
+  summary: string;
+  provenance: string;
+  promptHint: string;
+  topicKey?: string;
+}
+
+export interface MemoryMomentSummary {
+  summary: string;
+  provenance: string;
+  kind: "event" | "topic" | "person" | "style";
+  topicKey?: string;
+  styleLabel?: string | null;
+  counts: {
+    topics: number;
+    people: number;
+    events: number;
+  };
+}
+
+export function buildMemoryOpeningHook(
+  user: UserRecord,
+  todayIso = getBangkokDateIso()
+): MemoryOpeningHook | null {
+  if (user.memory_opt_out === true) return null;
+  const todayMs = parseIsoDateUtcMs(todayIso) ?? Date.now();
+  const state = normalizeMemoryState(
+    user.memory_state,
+    user.profile_summary,
+    todayIso
+  );
+
+  for (const ev of state.upcomingEvents) {
+    const evMs = parseIsoDateUtcMs(ev.eventDate);
+    if (evMs === null) continue;
+    const diffDays = Math.round((evMs - todayMs) / MS_PER_DAY);
+    if (diffDays >= 0 && diffDays <= 3) {
+      const whenLabel =
+        diffDays === 0
+          ? "วันนี้"
+          : diffDays === 1
+            ? "พรุ่งนี้"
+            : `วันที่ ${formatShortThaiDate(ev.eventDate)}`;
+      const namePrefix = user.nickname ? `คุณ${user.nickname}` : "ลูกดวง";
+      return {
+        kind: "event",
+        summary: ev.title,
+        provenance: `นัดสำคัญ ${formatShortThaiDate(ev.eventDate)}`,
+        promptHint: `${namePrefix}มีนัดสำคัญ "${ev.title}" (${whenLabel}${ev.note ? ` · ${ev.note}` : ""}) — ให้ถามไถ่อย่างอบอุ่นเป็นธรรมชาติ 1 ประโยคและส่งกำลังใจให้ก่อนเริ่มดูดวง`
+      };
+    }
+    if (diffDays >= -2 && diffDays < 0) {
+      const namePrefix = user.nickname ? `คุณ${user.nickname}` : "ลูกดวง";
+      return {
+        kind: "event",
+        summary: ev.title,
+        provenance: `เพิ่งผ่านมา ${formatShortThaiDate(ev.eventDate)}`,
+        promptHint: `${namePrefix}เพิ่งผ่านวันสำคัญ "${ev.title}" (${formatShortThaiDate(ev.eventDate)}) มาหมาดๆ — ให้ถามไถ่อย่างเป็นกันเอง 1 ประโยคว่าผลเป็นอย่างไรบ้าง`
+      };
+    }
+  }
+
+  const latestTopic = state.activeTopics[0];
+  if (latestTopic) {
+    const topicMs = parseIsoDateUtcMs(latestTopic.updatedAt);
+    const ageDays = topicMs !== null ? (todayMs - topicMs) / MS_PER_DAY : 0;
+    if (ageDays <= 30) {
+      const label = TOPIC_LABELS_TH[latestTopic.key] ?? latestTopic.key;
+      return {
+        kind: "topic",
+        topicKey: latestTopic.key,
+        summary: `${label}: ${latestTopic.summary}`,
+        provenance: `อัปเดต ${formatShortThaiDate(latestTopic.updatedAt)}`,
+        promptHint: `ประเด็นล่าสุดที่ติดตาม (${label} · ${formatShortThaiDate(latestTopic.updatedAt)}): "${latestTopic.summary}" — หากเหมาะให้เกริ่นถามสั้นๆ อย่างเป็นกันเองว่าช่วงนี้คลี่คลายหรือคืบหน้าไปถึงไหนแล้ว (ห้ามอ่านทวนเหมือนท่องข้อมูล)`
+      };
+    }
+  }
+
+  const latestPerson = state.keyPeople[0];
+  if (latestPerson) {
+    const personMs = parseIsoDateUtcMs(latestPerson.updatedAt);
+    const ageDays = personMs !== null ? (todayMs - personMs) / MS_PER_DAY : 0;
+    if (ageDays <= 21) {
+      return {
+        kind: "person",
+        summary: `${latestPerson.name} (${latestPerson.relation})`,
+        provenance: `พูดถึงเมื่อ ${formatShortThaiDate(latestPerson.updatedAt)}`,
+        promptHint: `รู้จัก "${latestPerson.name}" (${latestPerson.relation}${latestPerson.note ? `: ${latestPerson.note}` : ""}) — รับลูกต่อได้ทันทีหากลูกดวงเอ่ยถึง`
+      };
+    }
+  }
+
+  return null;
+}
+
+export function buildMemoryMomentSummary(
+  user: UserRecord,
+  todayIso = getBangkokDateIso()
+): MemoryMomentSummary | null {
+  if (user.memory_opt_out === true) return null;
+  const state = normalizeMemoryState(
+    user.memory_state,
+    user.profile_summary,
+    todayIso
+  );
+  const counts = {
+    topics: state.activeTopics.length,
+    people: state.keyPeople.length,
+    events: state.upcomingEvents.length
+  };
+  const styleLabel =
+    state.stylePreferences.tone === "direct_candid"
+      ? "สไตล์ตรงประเด็น"
+      : state.stylePreferences.tone === "warm_gentle"
+        ? "สไตล์อบอุ่น"
+        : state.stylePreferences.detailLevel === "concise"
+          ? "เน้นกระชับ"
+          : state.stylePreferences.detailLevel === "detailed"
+            ? "เน้นเจาะลึก"
+            : null;
+
+  const hook = buildMemoryOpeningHook(user, todayIso);
+  if (hook) {
+    return {
+      kind: hook.kind,
+      topicKey: hook.topicKey,
+      summary: hook.summary,
+      provenance: hook.provenance,
+      styleLabel,
+      counts
+    };
+  }
+
+  const fallbackTopic = state.activeTopics[0];
+  if (fallbackTopic) {
+    const label = TOPIC_LABELS_TH[fallbackTopic.key] ?? fallbackTopic.key;
+    return {
+      kind: "topic",
+      topicKey: fallbackTopic.key,
+      summary: `${label}: ${fallbackTopic.summary}`,
+      provenance: `อัปเดต ${formatShortThaiDate(fallbackTopic.updatedAt)}`,
+      styleLabel,
+      counts
+    };
+  }
+
+  if (styleLabel) {
+    return {
+      kind: "style",
+      summary: styleLabel,
+      provenance: "ปรับตามความชอบของคุณ",
+      styleLabel,
+      counts
+    };
+  }
+
+  return null;
 }
 
 export async function ensureUser(lineUserId: string): Promise<UserRecord> {
@@ -674,11 +988,27 @@ export async function getFortuneTellerPrompts(
   throw new Error(`Active fortune teller '${id}' not found in fortune_tellers table.`);
 }
 
+export interface ExtractedKeyPersonInput {
+  name: string;
+  relation?: string;
+  note?: string;
+}
+
+export interface ExtractedUpcomingEventInput {
+  title: string;
+  event_date: string;
+  note?: string;
+}
+
 export interface ExtractedMemory {
   has_updates?: boolean;
   nickname?: string | null;
   birth_date?: string | null;
   facts?: Record<string, string>;
+  key_people?: ExtractedKeyPersonInput[];
+  upcoming_events?: ExtractedUpcomingEventInput[];
+  resolved_topics?: string[];
+  forget_requests?: string[];
 }
 
 export async function updateUserProfile(
@@ -717,6 +1047,189 @@ export async function updateUserProfile(
   return row;
 }
 
+export function applyMemoryDeltaToState(
+  currentState: UserMemoryState,
+  parsed: ExtractedMemory,
+  todayBangkok = getBangkokDateIso()
+): UserMemoryState {
+  const next: UserMemoryState = {
+    coreProfile: { ...currentState.coreProfile },
+    activeTopics: [...currentState.activeTopics],
+    lifeChapters: [...currentState.lifeChapters],
+    keyPeople: [...currentState.keyPeople],
+    upcomingEvents: [...currentState.upcomingEvents],
+    stylePreferences: { ...currentState.stylePreferences }
+  };
+
+  const cleanFacts: Record<string, string> = {};
+  if (parsed.facts && typeof parsed.facts === "object") {
+    for (const [k, v] of Object.entries(parsed.facts)) {
+      if (typeof v === "string" && v.trim().length > 0) {
+        cleanFacts[k.trim().slice(0, 40)] = v.trim().slice(0, 200);
+      }
+    }
+  }
+
+  for (const [rawKey, rawVal] of Object.entries(cleanFacts)) {
+    const lowerRawKey = rawKey.trim().toLowerCase();
+    const canonical = canonicalMemoryKey(lowerRawKey);
+
+    if (ACTIVE_TOPIC_ONLY_LEGACY_KEYS.has(lowerRawKey)) {
+      if (ACTIVE_TOPIC_KEY_SET.has(canonical)) {
+        const filtered = next.activeTopics.filter((t) => t.key !== canonical);
+        filtered.unshift({
+          key: canonical,
+          summary: rawVal.slice(0, 140),
+          updatedAt: todayBangkok,
+          status: "active"
+        });
+        next.activeTopics = filtered;
+      }
+    } else if (CORE_PROFILE_KEY_SET.has(canonical)) {
+      next.coreProfile[canonical] = rawVal.slice(0, 120);
+    } else if (ACTIVE_TOPIC_KEY_SET.has(canonical)) {
+      const filtered = next.activeTopics.filter((t) => t.key !== canonical);
+      filtered.unshift({
+        key: canonical,
+        summary: rawVal.slice(0, 140),
+        updatedAt: todayBangkok,
+        status: "active"
+      });
+      next.activeTopics = filtered;
+    }
+  }
+
+  if (Array.isArray(parsed.key_people)) {
+    for (const person of parsed.key_people.slice(0, 3)) {
+      if (!person || typeof person.name !== "string") continue;
+      const name = person.name.trim().slice(0, 32);
+      if (!name) continue;
+      const relation =
+        typeof person.relation === "string" && person.relation.trim().length > 0
+          ? person.relation.trim().slice(0, 32)
+          : "คนใกล้ตัว";
+      const note =
+        typeof person.note === "string" ? person.note.trim().slice(0, 100) : "";
+      const existing = next.keyPeople.find(
+        (p) => p.name.toLowerCase() === name.toLowerCase()
+      );
+      next.keyPeople = next.keyPeople.filter(
+        (p) => p.name.toLowerCase() !== name.toLowerCase()
+      );
+      next.keyPeople.unshift({
+        name,
+        relation: relation || existing?.relation || "คนใกล้ตัว",
+        note: note || existing?.note || "",
+        updatedAt: todayBangkok
+      });
+    }
+  }
+
+  if (Array.isArray(parsed.upcoming_events)) {
+    for (const ev of parsed.upcoming_events.slice(0, 2)) {
+      if (!ev || typeof ev.title !== "string" || typeof ev.event_date !== "string") {
+        continue;
+      }
+      const title = ev.title.trim().slice(0, 64);
+      const eventDate = ev.event_date.trim().slice(0, 10);
+      if (!title || parseIsoDateUtcMs(eventDate) === null) continue;
+      const id = buildEventId(eventDate, title);
+      const existing = next.upcomingEvents.find((e) => e.id === id);
+      next.upcomingEvents = next.upcomingEvents.filter((e) => e.id !== id);
+      const note =
+        typeof ev.note === "string" && ev.note.trim().length > 0
+          ? ev.note.trim().slice(0, 100)
+          : existing?.note;
+      next.upcomingEvents.push({
+        id,
+        title,
+        eventDate,
+        ...(note ? { note } : {}),
+        ...(existing?.remindedAt ? { remindedAt: existing.remindedAt } : {}),
+        ...(existing?.checkedInAt ? { checkedInAt: existing.checkedInAt } : {})
+      });
+    }
+  }
+
+  if (Array.isArray(parsed.resolved_topics)) {
+    const period = formatThaiChapterPeriod(todayBangkok);
+    for (const rawResolved of parsed.resolved_topics) {
+      if (typeof rawResolved !== "string" || !rawResolved.trim()) continue;
+      const needle = rawResolved.trim().toLowerCase();
+      const canonical = canonicalMemoryKey(needle);
+      const matched: ActiveTopicItem[] = [];
+      const kept: ActiveTopicItem[] = [];
+      for (const topic of next.activeTopics) {
+        const label = (TOPIC_LABELS_TH[topic.key] ?? topic.key).toLowerCase();
+        if (
+          topic.key === canonical ||
+          label.includes(needle) ||
+          topic.summary.toLowerCase().includes(needle)
+        ) {
+          matched.push(topic);
+        } else {
+          kept.push(topic);
+        }
+      }
+      next.activeTopics = kept;
+      for (const m of matched) {
+        const label = TOPIC_LABELS_TH[m.key] ?? m.key;
+        const chapterSummary = `${label}: ${m.summary} (คลี่คลายแล้ว)`.slice(0, 120);
+        if (!next.lifeChapters.some((c) => c.summary === chapterSummary)) {
+          next.lifeChapters.unshift({ period, summary: chapterSummary });
+        }
+      }
+    }
+  }
+
+  if (Array.isArray(parsed.forget_requests)) {
+    for (const rawForget of parsed.forget_requests) {
+      if (typeof rawForget !== "string" || !rawForget.trim()) continue;
+      const needle = rawForget.trim().toLowerCase();
+      const canonical = canonicalMemoryKey(needle);
+
+      for (const [k, v] of Object.entries(next.coreProfile)) {
+        const label = (CORE_LABELS_TH[k] ?? k).toLowerCase();
+        if (
+          k === canonical ||
+          label.includes(needle) ||
+          v.toLowerCase().includes(needle)
+        ) {
+          delete next.coreProfile[k];
+        }
+      }
+
+      next.activeTopics = next.activeTopics.filter((t) => {
+        const label = (TOPIC_LABELS_TH[t.key] ?? t.key).toLowerCase();
+        return (
+          t.key !== canonical &&
+          !label.includes(needle) &&
+          !t.summary.toLowerCase().includes(needle)
+        );
+      });
+
+      next.keyPeople = next.keyPeople.filter(
+        (p) =>
+          !p.name.toLowerCase().includes(needle) &&
+          !p.relation.toLowerCase().includes(needle) &&
+          !p.note.toLowerCase().includes(needle)
+      );
+
+      next.upcomingEvents = next.upcomingEvents.filter(
+        (e) =>
+          !e.title.toLowerCase().includes(needle) &&
+          !(e.note ?? "").toLowerCase().includes(needle)
+      );
+
+      next.lifeChapters = next.lifeChapters.filter(
+        (c) => !c.summary.toLowerCase().includes(needle)
+      );
+    }
+  }
+
+  return normalizeMemoryState(next, undefined, todayBangkok);
+}
+
 export async function mergeUserMemory(
   lineUserId: string,
   parsed: ExtractedMemory
@@ -732,16 +1245,26 @@ export async function mergeUserMemory(
       ? parsed.birth_date.trim()
       : null;
 
-  const cleanFacts: Record<string, string> = {};
-  if (parsed.facts && typeof parsed.facts === "object") {
-    for (const [k, v] of Object.entries(parsed.facts)) {
-      if (typeof v === "string" && v.trim().length > 0) {
-        cleanFacts[k.trim().slice(0, 40)] = v.trim().slice(0, 200);
-      }
-    }
-  }
+  const hasFactUpdates =
+    Boolean(parsed.facts && Object.values(parsed.facts).some((v) => typeof v === "string" && v.trim().length > 0));
+  const hasPeopleUpdates =
+    Array.isArray(parsed.key_people) && parsed.key_people.length > 0;
+  const hasEventUpdates =
+    Array.isArray(parsed.upcoming_events) && parsed.upcoming_events.length > 0;
+  const hasResolvedUpdates =
+    Array.isArray(parsed.resolved_topics) && parsed.resolved_topics.length > 0;
+  const hasForgetUpdates =
+    Array.isArray(parsed.forget_requests) && parsed.forget_requests.length > 0;
 
-  if (!nickname && !birthDate && Object.keys(cleanFacts).length === 0) {
+  if (
+    !nickname &&
+    !birthDate &&
+    !hasFactUpdates &&
+    !hasPeopleUpdates &&
+    !hasEventUpdates &&
+    !hasResolvedUpdates &&
+    !hasForgetUpdates
+  ) {
     return false;
   }
 
@@ -762,40 +1285,13 @@ export async function mergeUserMemory(
     return false;
   }
 
+  const todayBangkok = getBangkokDateIso();
   const state = normalizeMemoryState(
     existing.memory_state,
-    existing.profile_summary
+    existing.profile_summary,
+    todayBangkok
   );
-  const todayBangkok = getBangkokDateIso();
-
-  for (const [rawKey, rawVal] of Object.entries(cleanFacts)) {
-    const lowerRawKey = rawKey.trim().toLowerCase();
-    const canonical = canonicalMemoryKey(lowerRawKey);
-
-    if (ACTIVE_TOPIC_ONLY_LEGACY_KEYS.has(lowerRawKey)) {
-      if (ACTIVE_TOPIC_KEY_SET.has(canonical)) {
-        const filtered = state.activeTopics.filter((t) => t.key !== canonical);
-        filtered.unshift({
-          key: canonical,
-          summary: rawVal.slice(0, 140),
-          updatedAt: todayBangkok
-        });
-        state.activeTopics = filtered;
-      }
-    } else if (CORE_PROFILE_KEY_SET.has(canonical)) {
-      state.coreProfile[canonical] = rawVal.slice(0, 120);
-    } else if (ACTIVE_TOPIC_KEY_SET.has(canonical)) {
-      const filtered = state.activeTopics.filter((t) => t.key !== canonical);
-      filtered.unshift({
-        key: canonical,
-        summary: rawVal.slice(0, 140),
-        updatedAt: todayBangkok
-      });
-      state.activeTopics = filtered;
-    }
-  }
-
-  const nextState = normalizeMemoryState(state);
+  const nextState = applyMemoryDeltaToState(state, parsed, todayBangkok);
   const flatSummary = buildLegacyFlatSummary(nextState);
 
   await pool.query(
@@ -834,15 +1330,27 @@ export async function extractAndMergeChatMemory(
     return false;
   }
 
-  const normalized = normalizeMemoryState(currentSummary, currentSummary);
+  const todayBangkok = getBangkokDateIso();
+  const normalized = normalizeMemoryState(currentSummary, currentSummary, todayBangkok);
   const compactSummary = buildLegacyFlatSummary(normalized);
 
   const ai = new GoogleGenAI({ apiKey });
-  const prompt = `สกัดเฉพาะข้อเท็จจริงชีวิตจริงใหม่ที่ผู้ใช้บอกเองจาก "ข้อความผู้ใช้" เท่านั้น (เช่น ชื่อเล่น วันเกิด งานที่ทำ ปัญหาชีวิต เรื่องความรัก การเงิน สุขภาพ ครอบครัว)
-ห้ามเดา ห้ามแต่งเรื่อง ห้ามสกัดคำทำนายของหมอดูจากคำตอบผู้ช่วย ห้ามบันทึกเรื่องการใช้งานแอป/สแกนลายมือ/เปิดไพ่/ทดสอบระบบ หรือคำเสียงเพี้ยน และถ้าข้อความผู้ใช้เป็นแค่คำถามดูดวงสั้นๆ ที่ไม่มีข้อเท็จจริงส่วนตัวใหม่ ให้ตอบ has_updates: false
-หากผู้ใช้บอกวันเกิดเป็นปี พ.ศ. ให้แปลงเป็น ค.ศ. (พ.ศ. ลบ 543) ในรูปแบบ YYYY-MM-DD (ถ้าไม่ทราบรอบปีที่แน่ชัดให้ใส่ null)
+  const prompt = `สกัดเฉพาะข้อเท็จจริงชีวิตจริงใหม่ที่ผู้ใช้บอกเองจาก "ข้อความผู้ใช้" เท่านั้น (วันที่ปัจจุบัน Asia/Bangkok: ${todayBangkok})
+กติกาเข้มงวด:
+1. ห้ามเดา ห้ามแต่งเรื่อง ห้ามสกัดคำทำนายของหมอดูจากคำตอบผู้ช่วย ห้ามบันทึกเรื่องการใช้งานแอป/สแกนลายมือ/เปิดไพ่/ทดสอบระบบ หรือคำเสียงเพี้ยน
+2. Sensitive-Data Guard: ห้ามบันทึกผลวินิจฉัยโรคเชิงการแพทย์ เลขบัตรประชาชน/บัญชี/รหัสผ่าน หรือความลับอ่อนไหวเกินจำเป็น
+3. หากผู้ใช้บอกวันเกิดเป็นปี พ.ศ. ให้แปลงเป็น ค.ศ. (พ.ศ. ลบ 543) รูปแบบ YYYY-MM-DD (ไม่ทราบรอบปีใส่ null)
+4. หากผู้ใช้เอ่ยถึงคนสำคัญที่มีชื่อหรือความสัมพันธ์ชัด (เช่น พี่ต้น หัวหน้า, แฟนชื่อพลอย) ให้ใส่ใน key_people (สูงสุด 3 คน)
+5. หากผู้ใช้พูดถึงวันนัด/เหตุการณ์สำคัญที่มีวันที่จริงระบุชัด หรือเทียบจากวันนี้ (${todayBangkok}) ได้แน่นอน (เช่น "พรุ่งนี้มีสัมภาษณ์งาน") ให้ใส่ใน upcoming_events รูปแบบ YYYY-MM-DD (ถ้าไม่แน่ชัดวันที่ห้ามเดา)
+6. หากผู้ใช้บอกว่าเรื่องเก่าที่เคยติดตามจบ/คลี่คลายแล้ว (เช่น "ได้งานแล้ว", "คืนดีกับแฟนแล้ว") ให้ใส่คีย์หรือคำสำคัญใน resolved_topics
+7. หากผู้ใช้สั่งให้ลืม/ไม่ต้องจำเรื่องใด (เช่น "ไม่ต้องจำเรื่องนี้", "ลบเรื่อง...") ให้ใส่คำสำคัญนั้นใน forget_requests
+8. ถ้าไม่มีอะไรใหม่เลย ให้ตอบ has_updates: false
 
-ความจำเดิม: ${JSON.stringify(compactSummary)}
+ความจำเดิม: ${JSON.stringify({
+    ...compactSummary,
+    keyPeople: normalized.keyPeople.map((p) => `${p.name}(${p.relation})`),
+    upcomingEvents: normalized.upcomingEvents.map((e) => `${e.eventDate}:${e.title}`)
+  })}
 ข้อความผู้ใช้: ${userMessage}${assistantMessage ? `\nบริบทคำตอบผู้ช่วย (ใช้อ้างอิงความต่อเนื่องเท่านั้น ห้ามสกัดคำทำนายเป็นข้อเท็จจริง): ${assistantMessage}` : ""}
 
 ตอบกลับเป็น JSON ตามสคีมานี้เท่านั้น:
@@ -850,7 +1358,11 @@ export async function extractAndMergeChatMemory(
   "has_updates": boolean,
   "nickname": string | null,
   "birth_date": "YYYY-MM-DD" | null,
-  "facts": { "<เลือกใช้เฉพาะคีย์: current_concern | job | love | finance | health | family | interest | relationship | personality | goal>": "<รายละเอียดภาษาไทยสั้นกระชับ>" }
+  "facts": { "<เลือกใช้เฉพาะคีย์: current_concern | job | love | finance | health | family | interest | relationship | personality | goal>": "<รายละเอียดภาษาไทยสั้นกระชับ>" },
+  "key_people": [{ "name": "<ชื่อ/สรรพนาม>", "relation": "<ความสัมพันธ์>", "note": "<บริบทสั้นๆ>" }],
+  "upcoming_events": [{ "title": "<ชื่อเหตุการณ์สั้นๆ>", "event_date": "YYYY-MM-DD", "note": "<รายละเอียดสั้นๆ (ถ้ามี)>" }],
+  "resolved_topics": ["<คีย์หรือคำสำคัญเรื่องที่คลี่คลายแล้ว>"],
+  "forget_requests": ["<คำสำคัญที่ผู้ใช้สั่งให้ลืม>"]
 }`;
 
   const thinkingConfig = env.GEMINI_TEXT_MODEL.includes("gemini-3")
@@ -863,7 +1375,7 @@ export async function extractAndMergeChatMemory(
     config: {
       responseMimeType: "application/json",
       temperature: 0.1,
-      maxOutputTokens: 250,
+      maxOutputTokens: 360,
       thinkingConfig
     }
   });
@@ -922,7 +1434,13 @@ export async function getUserMemoryOverview(lineUserId: string): Promise<{
 
 export async function deleteUserMemoryItem(
   lineUserId: string,
-  section: "coreProfile" | "activeTopics" | "lifeChapters" | "stylePreferences",
+  section:
+    | "coreProfile"
+    | "activeTopics"
+    | "lifeChapters"
+    | "stylePreferences"
+    | "keyPeople"
+    | "upcomingEvents",
   identifier: string
 ): Promise<UserMemoryState> {
   const pool = getPool();
@@ -957,6 +1475,15 @@ export async function deleteUserMemoryItem(
     state.lifeChapters = state.lifeChapters.filter(
       (item, idx) => item.period !== target && idx !== asIndex
     );
+  } else if (section === "keyPeople") {
+    const targetLower = target.toLowerCase();
+    state.keyPeople = state.keyPeople.filter(
+      (person) => person.name.trim().toLowerCase() !== targetLower
+    );
+  } else if (section === "upcomingEvents") {
+    state.upcomingEvents = state.upcomingEvents.filter(
+      (ev) => ev.id !== target && ev.title !== target
+    );
   } else if (section === "stylePreferences") {
     if (target === "all" || target === "*") {
       state.stylePreferences = {};
@@ -972,6 +1499,73 @@ export async function deleteUserMemoryItem(
   }
 
   const nextState = normalizeMemoryState(state);
+  const flatSummary = buildLegacyFlatSummary(nextState);
+
+  await pool.query(
+    `update public.users
+     set
+       memory_state = $2::jsonb,
+       profile_summary = $3::jsonb,
+       memory_version = coalesce(memory_version, 0) + 1,
+       updated_at = now()
+     where line_user_id = $1`,
+    [lineUserId, JSON.stringify(nextState), JSON.stringify(flatSummary)]
+  );
+
+  return nextState;
+}
+
+export async function resolveActiveTopicToChapter(
+  lineUserId: string,
+  topicKey: string,
+  outcomeNote?: string
+): Promise<UserMemoryState> {
+  const pool = getPool();
+  const res = await pool.query<{
+    memory_state: unknown;
+    profile_summary: Record<string, unknown> | null;
+  }>(
+    `select memory_state, profile_summary
+     from public.users
+     where line_user_id = $1`,
+    [lineUserId]
+  );
+
+  const row = res.rows[0];
+  if (!row) {
+    throw new Error(`User ${lineUserId} not found`);
+  }
+
+  const todayBangkok = getBangkokDateIso();
+  const state = normalizeMemoryState(
+    row.memory_state,
+    row.profile_summary,
+    todayBangkok
+  );
+  const canonical = canonicalMemoryKey(topicKey);
+  const match = state.activeTopics.find(
+    (item) => item.key === topicKey.trim() || item.key === canonical
+  );
+
+  if (!match) {
+    return state;
+  }
+
+  state.activeTopics = state.activeTopics.filter(
+    (item) => item.key !== match.key
+  );
+
+  const label = TOPIC_LABELS_TH[match.key] ?? match.key;
+  const cleanNote = outcomeNote?.trim();
+  const suffix = cleanNote ? ` (${cleanNote})` : " (คลี่คลายแล้ว)";
+  const chapterSummary = `${label}: ${match.summary}${suffix}`.slice(0, 120);
+  const period = formatThaiChapterPeriod(todayBangkok);
+
+  if (!state.lifeChapters.some((c) => c.summary === chapterSummary)) {
+    state.lifeChapters.unshift({ period, summary: chapterSummary });
+  }
+
+  const nextState = normalizeMemoryState(state, undefined, todayBangkok);
   const flatSummary = buildLegacyFlatSummary(nextState);
 
   await pool.query(
