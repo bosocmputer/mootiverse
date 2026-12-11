@@ -5,6 +5,7 @@ import {
   type ChatLogRow,
   formatUserMemoryForPrompt,
   getBangkokDateIso,
+  normalizeThaiEventDate,
   saveUpcomingEventForUser,
   type UserRecord
 } from "./memory.js";
@@ -121,7 +122,7 @@ function buildMootiverseAssistantPrompt(user: UserRecord, todayBangkok: string):
     "[แนวทางการรับฟังและตอบแชต]",
     "1. ใช้หลัก Active Listening: รับฟังและสะท้อนความรู้สึกของผู้ใช้ด้วยความเข้าอกเข้าใจก่อนเสมอ ตอบสั้นกระชับเหมือนแชท LINE จริงๆ (2-4 ประโยค ไม่เขียนเป็นเรียงความ และห้ามพูดแบบ Toxic Positivity เช่น \"สู้ๆ นะ เดี๋ยวก็ผ่านไป\")",
     "2. ถ้าผู้ใช้กำลังระบายความเครียด เศร้า หรือเหนื่อยใจ โดยไม่ได้ขอให้ดูดวง ห้ามขายหรือชวนดูดวงเด็ดขาด ให้รับฟังอยู่เป็นเพื่อน และเรียก `suggest_companion_session` เพื่อให้เข้าคุยใน 'มุมพักใจ (อุ่นใจ)' ได้สะดวกขึ้น (หรือคุยต่อในแชต LINE นี้ได้เลย)",
-    "3. ถ้าผู้ใช้ฝากเตือนนัดหมายหรือเล่าถึงวันนัดที่มีวันที่ชัดเจน (เช่น `14/12`, `พรุ่งนี้`, `วันที่ 20`) ให้เรียก Tool `save_upcoming_event` ทันที และยืนยันวันและหัวข้อที่บันทึกไว้ให้ชัดเจนในคำตอบ",
+    "3. ถ้าผู้ใช้ฝากเตือนนัดหมายหรือเล่าถึงวันนัดที่มีวันที่ชัดเจน (เช่น `14/12`, `พรุ่งนี้`, `วันที่ 20`) ให้เรียก Tool `save_upcoming_event` ทันที และยืนยันวันและหัวข้อที่บันทึกไว้ให้ชัดเจนในคำตอบ (หากเป็นการฝากเตือนงาน แม้มีคำว่า ลายมือ/ไพ่ เช่น เตือนลงคลิปลายมือ ให้เรียกเฉพาะ `save_upcoming_event` ห้ามแนะนำเข้าห้องดูลายมือหรือเปิดไพ่แทน)",
     "4. เชื่อมโยงความจำเดิมอย่างเป็นธรรมชาติเมื่อเหมาะ (ห้ามท่องประวัติเป็นข้อๆ)",
     "",
     "[กฎเหล็ก (Guardrails)]",
@@ -130,6 +131,53 @@ function buildMootiverseAssistantPrompt(user: UserRecord, todayBangkok: string):
     "- หากผู้ใช้พูดถึงหรือขอให้ดูลายมือ สแกนฝ่ามือ หัตถศาสตร์ หรืออยากส่งรูปมือ ให้แนะนำห้องสแกนดูลายมือกับ \"หมอดูคำออย\" และเรียก `suggest_palm_reading` ทันที",
     "- คุณไม่ใช่จิตแพทย์หรือนักจิตวิทยา ห้ามวินิจฉัยโรค แนะนำยา ใบ้เลขหวย แนะนำการลงทุน หรือกฎหมาย หากพบสัญญาณทำร้ายตัวเอง ให้หยุดทุกบทบาทและแนะนำสายด่วนสุขภาพจิต 1323 ทันที"
   ].join("\n");
+}
+
+const EXPLICIT_REMINDER_VERBS = /(?:ฝากเตือน|ช่วยเตือน|เตือนด้วย|จดนัด|ช่วยจำนัด)/;
+
+export function extractExplicitReminderFromUserText(
+  userText: string,
+  todayIso: string
+): { title: string; eventDate: string; note: string | null } | null {
+  const cleanInput = userText.replace(/^["'\s]+|["'\s]+$/g, "").trim();
+  if (!cleanInput || !EXPLICIT_REMINDER_VERBS.test(cleanInput)) {
+    return null;
+  }
+  const eventDate = normalizeThaiEventDate(cleanInput, todayIso);
+  if (!eventDate) {
+    return null;
+  }
+
+  const timeMatch = /(?:ตอน|เวลา)?\s*(\d{1,2}[:.]\d{2}\s*(?:น\.)?)/.exec(cleanInput);
+  const note = timeMatch?.[1]?.trim() || null;
+
+  let title = cleanInput
+    .replace(/(?:วันนี้|พรุ่งนี้|มะรืนนี้|มะรืน)/g, " ")
+    .replace(/\d{4}[-/]\d{1,2}[-/]\d{1,2}/g, " ")
+    .replace(/\d{1,2}[-/]\d{1,2}(?:[-/]\d{2,4})?/g, " ")
+    .replace(/(?:ฝากเตือน|ช่วยเตือน|เตือนด้วย|จดนัด|ช่วยจำนัด)/g, " ")
+    .replace(/(?:ตอน|เวลา)\s*\d{1,2}[:.]\d{2}\s*(?:น\.)?/g, " ")
+    .replace(/(?:ด้วยนะ|ด้วยค่ะ|ด้วยครับ|หน่อยนะ|หน่อยค่ะ|หน่อยครับ|ทีนะ)\s*$/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!title) {
+    title = "นัดหมายสำคัญ";
+  }
+
+  if (note && !title.includes(note) && title.length + note.length + 3 <= 80) {
+    title = `${title} (${note})`;
+  } else {
+    title = title.slice(0, 80);
+  }
+
+  return { title, eventDate, note };
+}
+
+function formatThaiShortDate(isoDate: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
+  if (!m) return isoDate;
+  return `${Number(m[3])}/${Number(m[2])}/${Number(m[1]) + 543}`;
 }
 
 export async function generateMaeMorChatReply(
@@ -214,12 +262,43 @@ export async function generateMaeMorChatReply(
     const rawDate =
       typeof eventCall.args?.event_date === "string" ? eventCall.args.event_date : "";
     const rawNote = typeof eventCall.args?.note === "string" ? eventCall.args.note : null;
-    if (rawTitle.trim() && rawDate.trim()) {
+
+    const resolvedDate =
+      normalizeThaiEventDate(rawDate, todayBangkok) ??
+      normalizeThaiEventDate(userText, todayBangkok);
+    const derivedFallback = extractExplicitReminderFromUserText(userText, todayBangkok);
+    const titleToSave = rawTitle.trim() || derivedFallback?.title || "";
+
+    if (titleToSave && resolvedDate) {
       const res = await saveUpcomingEventForUser(user.line_user_id, {
-        title: rawTitle,
-        eventDate: rawDate,
-        note: rawNote
-      }).catch(() => ({ saved: false, eventDate: null, title: "" }));
+        title: titleToSave,
+        eventDate: resolvedDate,
+        note: rawNote ?? derivedFallback?.note ?? null
+      }).catch((err: unknown) => {
+        console.warn("[MaeMorChat] save_upcoming_event failed:", err);
+        return { saved: false, eventDate: null, title: "" };
+      });
+      if (res.saved && res.eventDate) {
+        savedEvent = { title: res.title, eventDate: res.eventDate };
+      } else {
+        console.warn("[MaeMorChat] save_upcoming_event returned saved=false:", {
+          rawDate,
+          resolvedDate,
+          titleToSave
+        });
+      }
+    }
+  }
+
+  if (!savedEvent && !user.memory_opt_out) {
+    const explicitReminder = extractExplicitReminderFromUserText(userText, todayBangkok);
+    if (explicitReminder) {
+      const res = await saveUpcomingEventForUser(user.line_user_id, explicitReminder).catch(
+        (err: unknown) => {
+          console.warn("[MaeMorChat] explicit reminder fallback save failed:", err);
+          return { saved: false, eventDate: null, title: "" };
+        }
+      );
       if (res.saved && res.eventDate) {
         savedEvent = { title: res.title, eventDate: res.eventDate };
       }
@@ -233,7 +312,7 @@ export async function generateMaeMorChatReply(
     .trim();
 
   const replyText = savedEvent && !rawText
-    ? `บันทึกนัด "${savedEvent.title}" วันที่ ${savedEvent.eventDate} ไว้ในระบบเตือนให้เรียบร้อยแล้วนะคะ`
+    ? `บันทึกเตือน "${savedEvent.title}" วันที่ ${formatThaiShortDate(savedEvent.eventDate)} ไว้ในระบบเรียบร้อยแล้วนะคะ ระบบจะส่งการ์ดเตือนให้ช่วงเช้า 08:00–10:30 น. ค่ะ`
     : suggestPalm
       ? rawText ||
         "เรื่องดูลายมือให้หมอดูคำออยช่วยสแกนวิเคราะห์ 6 เส้นสำคัญบนฝ่ามือให้นะคะ กดปุ่มเข้าห้องสแกนดูลายมือด้านล่างได้เลยค่ะ"
@@ -243,8 +322,10 @@ export async function generateMaeMorChatReply(
         : suggestCompanionTopic
           ? rawText ||
             "ฟังอยู่ตรงนี้นะคะ พิมพ์เล่าต่อในแชตนี้ได้เต็มที่เลย หรือถ้าอยากคุยในพื้นที่เงียบๆ กับ \"อุ่นใจ\" แบบไม่มีการดูดวง กดเข้ามุมพักใจด้านล่างได้เลยค่ะ"
-          : rawText ||
-            "Mootiverse รับฟังอยู่นะคะ พิมพ์เล่าเรื่องที่อยู่ในใจ ฝากเตือนนัด หรือบอกให้เปิดไพ่/สแกนลายมือได้เลยค่ะ";
+          : savedEvent
+            ? rawText
+            : rawText ||
+              "Mootiverse รับฟังอยู่นะคะ พิมพ์เล่าเรื่องที่อยู่ในใจ ฝากเตือนนัด หรือบอกให้เปิดไพ่/สแกนลายมือได้เลยค่ะ";
 
   return {
     replyText,

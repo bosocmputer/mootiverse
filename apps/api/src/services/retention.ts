@@ -685,6 +685,8 @@ export function classifyUpcomingEventNudge(
 
 async function runUpcomingEventNudgeTick(todayIso: string): Promise<void> {
   const pool = getPool();
+  // User-requested appointment reminders deduplicate per-event via remindedAt / checkedInAt,
+  // so they intentionally bypass the 1-push/day cap used by automated morning horoscopes.
   const candidates = await pool.query<{
     line_user_id: string;
     nickname: string | null;
@@ -702,13 +704,10 @@ async function runUpcomingEventNudgeTick(todayIso: string): Promise<void> {
      where is_beta_allowed = true
        and coalesce(notifications_enabled, true) = true
        and coalesce(memory_opt_out, false) = false
-       and coalesce(consecutive_ignored_pushes, 0) < 2
-       and (last_push_sent_date is null or last_push_sent_date < $1::date)
        and jsonb_typeof(memory_state->'upcomingEvents') = 'array'
        and jsonb_array_length(memory_state->'upcomingEvents') > 0
      order by updated_at asc
-     limit 30`,
-    [todayIso]
+     limit 30`
   );
 
   for (const row of candidates.rows) {
@@ -767,11 +766,9 @@ async function runUpcomingEventNudgeTick(todayIso: string): Promise<void> {
       await pool.query(
         `update public.users
          set memory_state = $2::jsonb,
-             last_push_sent_date = $3::date,
-             consecutive_ignored_pushes = coalesce(consecutive_ignored_pushes, 0) + 1,
              updated_at = now()
          where line_user_id = $1`,
-        [row.line_user_id, JSON.stringify(nextState), todayIso]
+        [row.line_user_id, JSON.stringify(nextState)]
       );
     } else if (pushRes.error) {
       console.warn(
@@ -786,9 +783,9 @@ async function runUpcomingEventNudgeTick(todayIso: string): Promise<void> {
  * - 07:30-08:59: Opt-in daily horoscope + personalized caution (2-day auto-pause)
  * - Mon 08:00-08:59: Weekly personalized caution push (for daily opt-outs / paused users)
  * - 08:30-09:59: Annual birthday card
- * - 08:00-10:30 & 19:00-20:30: Pre-event / post-event milestone nudges
+ * - 08:00-10:30 & 19:00-20:30: Pre-event / post-event milestone nudges (bypasses 1-push/day cap via per-event remindedAt/checkedInAt)
  * - 19:30-20:30: 5-day post-reading personalized follow-up (max 1/week, 2-strike auto-pause)
- * All non-birthday pushes share a global 1-push/day cap per user.
+ * Automated daily/weekly/followup pushes share a global 1-push/day cap per user.
  */
 export async function runRetentionTick(): Promise<void> {
   if (retentionTickRunning) return;

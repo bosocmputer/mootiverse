@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { extractExplicitReminderFromUserText } from "../apps/api/src/services/ai-chat.js";
 import { shouldAutoEscapeCompanionToFortune } from "../apps/api/src/services/companion.js";
 import {
   buildCrisisSupportReplyText,
@@ -248,6 +249,21 @@ async function main(): Promise<void> {
   assert.ok(defaultQuota.text.includes("Mootiverse"), "Expected Mootiverse in default quota message");
   assert.ok(defaultQuota.text.includes("30"), "Expected limit 30 in default quota message");
   console.log("[verify:companion] 8. Beta locked & daily quota messages: PASS");
+
+  // 9. Thai event date normalization & explicit reminder extraction fallback
+  assert.equal(normalizeThaiEventDate("2026-12-12T11:45:00", "2026-12-11"), "2026-12-12");
+  assert.equal(normalizeThaiEventDate("2026-12-12 11:45 น.", "2026-12-11"), "2026-12-12");
+  assert.equal(normalizeThaiEventDate("พรุ่งนี้", "2026-12-11"), "2026-12-12");
+  assert.equal(normalizeThaiEventDate("12 ธ.ค. 2569", "2026-12-11"), "2026-12-12");
+  const parsedReminder = extractExplicitReminderFromUserText(
+    'พรุ่งนี้ 12/12 ฝากเตือนลงคลิป TikTok ลายมือตอน 11:45 น. ด้วยนะ"',
+    "2026-12-11"
+  );
+  assert.ok(parsedReminder, "Expected explicit reminder extraction to succeed");
+  assert.equal(parsedReminder.eventDate, "2026-12-12");
+  assert.ok(parsedReminder.title.includes("TikTok"), "Expected TikTok in extracted reminder title");
+  assert.ok(parsedReminder.title.includes("11:45"), "Expected 11:45 in extracted reminder title");
+  console.log("[verify:companion] 9. normalizeThaiEventDate & explicit reminder extraction: PASS");
 
   console.log("COMPANION_AND_CRISIS_TESTS_PASSED");
 }

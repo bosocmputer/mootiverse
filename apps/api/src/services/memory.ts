@@ -1708,6 +1708,45 @@ export async function extractAndMergeChatMemory(
   return mergeUserMemory(lineUserId, parsed);
 }
 
+const THAI_MONTH_MAP: Array<[string, number]> = [
+  ["มกราคม", 1],
+  ["กุมภาพันธ์", 2],
+  ["มีนาคม", 3],
+  ["เมษายน", 4],
+  ["พฤษภาคม", 5],
+  ["มิถุนายน", 6],
+  ["กรกฎาคม", 7],
+  ["สิงหาคม", 8],
+  ["กันยายน", 9],
+  ["ตุลาคม", 10],
+  ["พฤศจิกายน", 11],
+  ["ธันวาคม", 12],
+  ["ม.ค.", 1],
+  ["มค", 1],
+  ["ก.พ.", 2],
+  ["กพ", 2],
+  ["มี.ค.", 3],
+  ["มีค", 3],
+  ["เม.ย.", 4],
+  ["เมย", 4],
+  ["พ.ค.", 5],
+  ["พค", 5],
+  ["มิ.ย.", 6],
+  ["มิย", 6],
+  ["ก.ค.", 7],
+  ["กค", 7],
+  ["ส.ค.", 8],
+  ["สค", 8],
+  ["ก.ย.", 9],
+  ["กย", 9],
+  ["ต.ค.", 10],
+  ["ตค", 10],
+  ["พ.ย.", 11],
+  ["พย", 11],
+  ["ธ.ค.", 12],
+  ["ธค", 12]
+];
+
 export function normalizeThaiEventDate(
   raw: string,
   todayIso = getBangkokDateIso()
@@ -1725,14 +1764,16 @@ export function normalizeThaiEventDate(
   let month: number | null = null;
   let day: number | null = null;
 
-  const isoMatch = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/.exec(cleaned);
+  const isoMatch = /(\d{4})[-/](\d{1,2})[-/](\d{1,2})/.exec(cleaned);
   if (isoMatch) {
     year = Number(isoMatch[1]);
     if (year >= 2400) year -= 543;
     month = Number(isoMatch[2]);
     day = Number(isoMatch[3]);
   } else {
-    const dmyMatch = /^(\d{1,2})[-/](\d{1,2})(?:[-/](\d{2,4}))?$/.exec(cleaned);
+    const dmyMatch = /(?:^|[^\d:])(\d{1,2})[-/](\d{1,2})(?:[-/](\d{2,4}))?(?:[^\d:]|$)/.exec(
+      cleaned
+    );
     if (dmyMatch) {
       day = Number(dmyMatch[1]);
       month = Number(dmyMatch[2]);
@@ -1748,6 +1789,50 @@ export function normalizeThaiEventDate(
         const candMs = Date.UTC(todayYear, month - 1, day);
         year = candMs < todayMs - 30 * MS_PER_DAY ? todayYear + 1 : todayYear;
       }
+    } else {
+      for (const [mName, mNum] of THAI_MONTH_MAP) {
+        const idx = cleaned.indexOf(mName);
+        if (idx > 0) {
+          const prefix = cleaned.slice(0, idx).trim();
+          const dayMatch = /(\d{1,2})$/.exec(prefix);
+          if (dayMatch) {
+            day = Number(dayMatch[1]);
+            month = mNum;
+            const suffix = cleaned.slice(idx + mName.length).trim();
+            const yearMatch = /^(\d{2,4})/.exec(suffix);
+            if (yearMatch) {
+              const rawY = yearMatch[1]!;
+              const numY = Number(rawY);
+              if (rawY.length === 4) {
+                year = numY >= 2400 ? numY - 543 : numY;
+              } else {
+                year = numY >= 50 ? 2500 + numY - 543 : 2000 + numY;
+              }
+            } else {
+              const candMs = Date.UTC(todayYear, month - 1, day);
+              year = candMs < todayMs - 30 * MS_PER_DAY ? todayYear + 1 : todayYear;
+            }
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  if (year === null || month === null || day === null) {
+    let offsetDays: number | null = null;
+    if (cleaned.includes("มะรืน")) {
+      offsetDays = 2;
+    } else if (cleaned.includes("พรุ่งนี้")) {
+      offsetDays = 1;
+    } else if (cleaned.includes("วันนี้")) {
+      offsetDays = 0;
+    }
+    if (offsetDays !== null) {
+      const target = new Date(todayMs + offsetDays * MS_PER_DAY);
+      year = target.getUTCFullYear();
+      month = target.getUTCMonth() + 1;
+      day = target.getUTCDate();
     }
   }
 
