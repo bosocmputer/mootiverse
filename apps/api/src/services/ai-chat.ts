@@ -135,6 +135,9 @@ function buildMootiverseAssistantPrompt(user: UserRecord, todayBangkok: string):
 
 const EXPLICIT_REMINDER_VERBS = /(?:ฝากเตือน|ช่วยเตือน|เตือนด้วย|จดนัด|ช่วยจำนัด)/;
 
+export const MEMORY_OPT_OUT_REMINDER_NOTICE =
+  'ตอนนี้คุณปิดโหมดจดจำบริบทส่วนตัว (PDPA) อยู่ค่ะ ระบบจึงยังไม่สามารถบันทึกและแจ้งเตือนนัดหมายได้นะคะ หากต้องการเปิดคืน สามารถพิมพ์คำว่า "เปิดความจำ" ในแชตนี้ หรือแตะเมนู "สมุดบันทึกดวง" → แท็บ "ตั้งค่า" → หัวข้อ "ความเป็นส่วนตัวและการจดจำข้อมูล" แล้วแตะปุ่มให้เป็น "อนุญาต" ได้เลยค่ะ';
+
 export function extractExplicitReminderFromUserText(
   userText: string,
   todayIso: string
@@ -256,6 +259,18 @@ export async function generateMaeMorChatReply(
         : "พูดคุยระบายความรู้สึก";
   }
 
+  const explicitReminder = extractExplicitReminderFromUserText(userText, todayBangkok);
+  const requestedReminder = Boolean(eventCall) || Boolean(explicitReminder);
+  if (user.memory_opt_out && requestedReminder) {
+    return {
+      replyText: MEMORY_OPT_OUT_REMINDER_NOTICE,
+      suggestTarotTopic: null,
+      suggestPalm: false,
+      suggestCompanionTopic: null,
+      savedEvent: null
+    };
+  }
+
   let savedEvent: { title: string; eventDate: string } | null = null;
   if (eventCall && !user.memory_opt_out) {
     const rawTitle = typeof eventCall.args?.title === "string" ? eventCall.args.title : "";
@@ -266,7 +281,7 @@ export async function generateMaeMorChatReply(
     const resolvedDate =
       normalizeThaiEventDate(rawDate, todayBangkok) ??
       normalizeThaiEventDate(userText, todayBangkok);
-    const derivedFallback = extractExplicitReminderFromUserText(userText, todayBangkok);
+    const derivedFallback = explicitReminder;
     const titleToSave = rawTitle.trim() || derivedFallback?.title || "";
 
     if (titleToSave && resolvedDate) {
@@ -290,18 +305,15 @@ export async function generateMaeMorChatReply(
     }
   }
 
-  if (!savedEvent && !user.memory_opt_out) {
-    const explicitReminder = extractExplicitReminderFromUserText(userText, todayBangkok);
-    if (explicitReminder) {
-      const res = await saveUpcomingEventForUser(user.line_user_id, explicitReminder).catch(
-        (err: unknown) => {
-          console.warn("[MaeMorChat] explicit reminder fallback save failed:", err);
-          return { saved: false, eventDate: null, title: "" };
-        }
-      );
-      if (res.saved && res.eventDate) {
-        savedEvent = { title: res.title, eventDate: res.eventDate };
+  if (!savedEvent && !user.memory_opt_out && explicitReminder) {
+    const res = await saveUpcomingEventForUser(user.line_user_id, explicitReminder).catch(
+      (err: unknown) => {
+        console.warn("[MaeMorChat] explicit reminder fallback save failed:", err);
+        return { saved: false, eventDate: null, title: "" };
       }
+    );
+    if (res.saved && res.eventDate) {
+      savedEvent = { title: res.title, eventDate: res.eventDate };
     }
   }
 

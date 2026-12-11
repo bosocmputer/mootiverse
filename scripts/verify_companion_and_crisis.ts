@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { extractExplicitReminderFromUserText } from "../apps/api/src/services/ai-chat.js";
+import {
+  extractExplicitReminderFromUserText,
+  MEMORY_OPT_OUT_REMINDER_NOTICE
+} from "../apps/api/src/services/ai-chat.js";
 import { shouldAutoEscapeCompanionToFortune } from "../apps/api/src/services/companion.js";
 import {
   buildCrisisSupportReplyText,
@@ -263,6 +266,11 @@ async function main(): Promise<void> {
   assert.equal(parsedReminder.eventDate, "2026-12-12");
   assert.ok(parsedReminder.title.includes("TikTok"), "Expected TikTok in extracted reminder title");
   assert.ok(parsedReminder.title.includes("11:45"), "Expected 11:45 in extracted reminder title");
+  assert.ok(
+    MEMORY_OPT_OUT_REMINDER_NOTICE.includes("เปิดความจำ") &&
+      MEMORY_OPT_OUT_REMINDER_NOTICE.includes("สมุดบันทึกดวง"),
+    "Expected PDPA opt-out reminder notice to explain both ways to re-enable memory"
+  );
   console.log("[verify:companion] 9. normalizeThaiEventDate & explicit reminder extraction: PASS");
 
   console.log("COMPANION_AND_CRISIS_TESTS_PASSED");

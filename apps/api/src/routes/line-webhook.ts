@@ -36,6 +36,7 @@ import {
   getRecentChatLogs,
   isCompanionModeActive,
   setUserChatMode,
+  setUserMemoryOptOut,
   wipeUserMemoryPdpa
 } from "../services/memory.js";
 import {
@@ -88,6 +89,13 @@ const DISABLE_NOTIFICATIONS_COMMANDS = new Set([
   "ปิดแจ้งเตือน",
   "ปิดแจ้งเตือนทักทาย",
   "ปิดรับการแจ้งเตือน"
+]);
+
+const ENABLE_MEMORY_COMMANDS = new Set([
+  "เปิดความจำ",
+  "เปิดจำบริบท",
+  "อนุญาตจำบริบท",
+  "เปิดการจดจำ"
 ]);
 
 const HELP_COMMANDS = new Set([
@@ -563,6 +571,21 @@ lineWebhookRoutes.post("/line/webhook", async (c) => {
             {
               type: "text",
               text: "เปิดรับคำทักทายจาก Mootiverse (มูติเวิร์ส) เรียบร้อยแล้วนะคะ ยินดีดูแลคุณเสมอค่ะ"
+            }
+          ])
+        );
+        continue;
+      }
+
+      if (ENABLE_MEMORY_COMMANDS.has(userText.trim().replace(/\s+/g, ""))) {
+        exitCompanionIfActive();
+        await setUserMemoryOptOut(userId, false);
+        await replyLineMessages(
+          replyToken,
+          withQuickReply([
+            {
+              type: "text",
+              text: "เปิดโหมดจดจำบริบทส่วนตัวเรียบร้อยแล้วนะคะ ตอนนี้สามารถฝากเตือนนัดสำคัญและให้หมอดูจำเรื่องต่อเนื่องข้ามรอบได้ตามปกติแล้วค่ะ"
             }
           ])
         );
