@@ -232,14 +232,6 @@ export function buildCompanionQuickReply(
         }
       });
     }
-    items.push({
-      type: "action",
-      action: {
-        type: "uri",
-        label: "สายด่วน 1323",
-        uri: THAI_CRISIS_RESOURCES.hotline1323.telUri
-      }
-    });
     return { items };
   }
 
@@ -280,15 +272,6 @@ export function buildCompanionQuickReply(
       }
     });
   }
-
-  items.push({
-    type: "action",
-    action: {
-      type: "uri",
-      label: "สายด่วน 1323",
-      uri: THAI_CRISIS_RESOURCES.hotline1323.telUri
-    }
-  });
 
   return { items };
 }
@@ -648,7 +631,7 @@ export function buildDailyQuotaMessage(
   if (isCompanion) {
     return {
       type: "text",
-      text: `วันนี้เราคุยกันในมุมพักใจครบโควตา ${limit} ข้อความแล้วนะคะ อุ่นใจขอให้คุณได้พักหายใจ พักผ่อนให้สบายใจก่อน แล้วพรุ่งนี้ค่อยกลับมาคุยกันต่อนะคะ หากรู้สึกไม่ไหวหรืออยากคุยกับผู้เชี่ยวชาญด่วน โทรสายด่วนสุขภาพจิต 1323 ได้ฟรี 24 ชม. ค่ะ`
+      text: `วันนี้เราคุยกันในมุมพักใจครบโควตา ${limit} ข้อความแล้วนะคะ อุ่นใจขอให้คุณได้พักหายใจ พักผ่อนให้สบายใจก่อน แล้วพรุ่งนี้ค่อยกลับมาคุยกันต่อนะคะ`
     };
   }
   return {
@@ -1559,7 +1542,7 @@ export function buildSessionSummaryFlexMessage(
   bodyContents.push({
     type: "text",
     text: isCompanion
-      ? "เพื่อนรับฟัง AI เบื้องต้น ไม่ใช่แพทย์หรือนักจิตวิทยา · หากต้องการความช่วยเหลือเร่งด่วน โทรสายด่วนสุขภาพจิต 1323 (ฟรี 24 ชม.)"
+      ? "เพื่อนรับฟังและคู่คิด AI เบื้องต้น ไม่ใช่แพทย์หรือนักจิตวิทยา"
       : isPalmistry
         ? hasPalmLines
           ? "เส้นลายมือสามารถเปลี่ยนแปลงตามการกระทำและช่วงวัย แนะนำกลับมาสแกนทบทวนเมื่อมีการเปลี่ยนแปลงสำคัญในชีวิตนะคะ"
@@ -1663,30 +1646,6 @@ export function buildSessionSummaryFlexMessage(
         ]
       });
     }
-    companionFooterContents.push({
-      type: "box",
-      layout: "vertical",
-      backgroundColor: "#140E20",
-      borderColor: "#2E2245",
-      borderWidth: "1px",
-      cornerRadius: "8px",
-      paddingAll: "9px",
-      action: {
-        type: "uri",
-        label: "โทร 1323",
-        uri: THAI_CRISIS_RESOURCES.hotline1323.telUri
-      },
-      contents: [
-        {
-          type: "text",
-          text: "สายด่วนสุขภาพจิต 1323 (โทรฟรี 24 ชม.)",
-          size: "xxs",
-          weight: "bold",
-          color: "#B8A3E3",
-          align: "center"
-        }
-      ]
-    });
     contents.footer = {
       type: "box",
       layout: "vertical",
@@ -3276,63 +3235,6 @@ export function buildCompanionInviteFlexMessage(
   }
 
   footerContents.push(
-    {
-      type: "box",
-      layout: "horizontal",
-      spacing: "sm",
-      contents: [
-        {
-          type: "box",
-          layout: "vertical",
-          flex: 1,
-          backgroundColor: "#140E20",
-          borderColor: "#2E2245",
-          borderWidth: "1px",
-          cornerRadius: "8px",
-          paddingAll: "9px",
-          action: {
-            type: "uri",
-            label: "โทร 1323",
-            uri: THAI_CRISIS_RESOURCES.hotline1323.telUri
-          },
-          contents: [
-            {
-              type: "text",
-              text: "โทร 1323",
-              size: "xs",
-              weight: "bold",
-              color: "#6EC29C",
-              align: "center"
-            }
-          ]
-        },
-        {
-          type: "box",
-          layout: "vertical",
-          flex: 1,
-          backgroundColor: "#140E20",
-          borderColor: "#2E2245",
-          borderWidth: "1px",
-          cornerRadius: "8px",
-          paddingAll: "9px",
-          action: {
-            type: "uri",
-            label: "ประเมินใจ",
-            uri: THAI_CRISIS_RESOURCES.dmhCheckin.url
-          },
-          contents: [
-            {
-              type: "text",
-              text: "ประเมินใจ",
-              size: "xs",
-              weight: "bold",
-              color: "#B8A3E3",
-              align: "center"
-            }
-          ]
-        }
-      ]
-    },
     ...(alreadyInLineMode
       ? [
           {
@@ -3363,7 +3265,7 @@ export function buildCompanionInviteFlexMessage(
       : []),
     {
       type: "text",
-      text: "เพื่อนคุย AI เบื้องต้น ไม่ใช่แพทย์หรือนักจิตวิทยา · แตะปุ่มด้านบนเพื่อกลับโหมดดูดวงได้ทุกเมื่อ",
+      text: "เพื่อนรับฟังและคู่คิด AI เบื้องต้น ไม่ใช่แพทย์หรือนักจิตวิทยา",
       size: "xxs",
       color: "#8E80A8",
       align: "center",
@@ -4056,7 +3958,7 @@ export function buildHelpMenuFlexMessage(
         contents: [
           {
             type: "text",
-            text: "พิมพ์ฝากเตือนนัดในแชตได้เลย (เช่น 14/12 มีประชุม 11 โมง) · ฉุกเฉินโทร 1323 ฟรี 24 ชม.",
+            text: "พิมพ์ฝากเตือนนัดในแชตได้เลย (เช่น 14/12 มีประชุม 11 โมง)",
             size: "xxs",
             color: "#B0A2C6",
             align: "center",
@@ -4379,12 +4281,11 @@ export function buildCompanionClosingFlexMessage(
       },
       footer: {
         type: "box",
-        layout: "horizontal",
+        layout: "vertical",
         paddingAll: "14px",
         spacing: "sm",
         contents: [
           buildCompactActionTile({
-            flex: 1,
             label: "กลับมาคุยกับอุ่นใจ",
             bgColor: "#122922",
             borderColor: "#6EC29C",
@@ -4394,19 +4295,6 @@ export function buildCompanionClosingFlexMessage(
               type: "message",
               label: "กลับมาคุยกับอุ่นใจ",
               text: "เปิดมุมพักใจ"
-            }
-          }),
-          buildCompactActionTile({
-            flex: 1,
-            label: "สายด่วน 1323",
-            bgColor: "#140E20",
-            borderColor: "#2E2245",
-            labelColor: "#F5F0FA",
-            align: "center",
-            action: {
-              type: "uri",
-              label: "โทร 1323",
-              uri: THAI_CRISIS_RESOURCES.hotline1323.telUri
             }
           })
         ]
@@ -4425,7 +4313,7 @@ export function buildDailyQuotaFlexMessage(
   if (isCompanion) {
     return {
       type: "flex",
-      altText: `คุยกับอุ่นใจครบโควตา ${limit} ข้อความวันนี้แล้ว · พักผ่อนก่อนนะคะ (ฉุกเฉินโทร 1323)`.slice(
+      altText: `คุยกับอุ่นใจครบโควตา ${limit} ข้อความวันนี้แล้ว · พักผ่อนก่อนนะคะ`.slice(
         0,
         380
       ),
@@ -4456,25 +4344,6 @@ export function buildDailyQuotaFlexMessage(
               color: "#F5F0FA",
               lineSpacing: "6px",
               wrap: true
-            },
-            {
-              type: "box",
-              layout: "vertical",
-              backgroundColor: "#122922",
-              borderColor: "#2B5B4A",
-              borderWidth: "1px",
-              cornerRadius: "10px",
-              paddingAll: "12px",
-              contents: [
-                {
-                  type: "text",
-                  text: "หากตอนนี้รู้สึกไม่ไหวหรืออยากคุยกับผู้เชี่ยวชาญด่วน โทรสายด่วนสุขภาพจิต 1323 ได้ฟรีตลอด 24 ชม. ค่ะ",
-                  size: "xxs",
-                  color: "#A7D7C5",
-                  lineSpacing: "5px",
-                  wrap: true
-                }
-              ]
             }
           ]
         },
@@ -4485,35 +4354,25 @@ export function buildDailyQuotaFlexMessage(
           spacing: "sm",
           contents: [
             {
-              type: "button",
-              style: "primary",
-              color: "#6EC29C",
-              height: "sm",
-              action: {
-                type: "uri",
-                label: "โทรสายด่วนสุขภาพจิต 1323",
-                uri: THAI_CRISIS_RESOURCES.hotline1323.telUri
-              }
-            },
-            {
               type: "box",
               layout: "vertical",
               backgroundColor: "#140E20",
-              borderColor: "#2E2245",
+              borderColor: "#433263",
               borderWidth: "1px",
               cornerRadius: "8px",
-              paddingAll: "9px",
+              paddingAll: "10px",
               action: {
-                type: "uri",
-                label: "แบบประเมินสุขภาพใจ",
-                uri: THAI_CRISIS_RESOURCES.dmhCheckin.url
+                type: "message",
+                label: "กลับโหมดดูดวง",
+                text: "กลับโหมดดูดวง"
               },
               contents: [
                 {
                   type: "text",
-                  text: "แบบประเมินสุขภาพใจ กรมสุขภาพจิต",
-                  size: "xxs",
-                  color: "#B8A3E3",
+                  text: "กลับโหมดดูดวง (Mootiverse)",
+                  size: "xs",
+                  weight: "bold",
+                  color: "#ECD29E",
                   align: "center"
                 }
               ]

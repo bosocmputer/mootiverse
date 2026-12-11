@@ -107,8 +107,8 @@ async function main(): Promise<void> {
   const compStr = JSON.stringify(companionFlex.contents);
   assert.ok(compStr.includes("เปิดมุมพักใจ"), "Expected LINE mode enter action in companion Flex");
   assert.ok(compStr.includes("teller=ounjai"), "Expected teller=ounjai URI in companion Flex");
-  assert.ok(compStr.includes("tel:1323"), "Expected tel:1323 button in companion Flex");
-  assert.ok(compStr.includes("checkin.dmh.go.th"), "Expected DMH checkin button in companion Flex");
+  assert.equal(compStr.includes("1323"), false, "Normal companion Flex must not include 1323");
+  assert.equal(compStr.includes("checkin.dmh.go.th"), false, "Normal companion Flex must not include DMH checkin");
 
   const companionInLineFlex = buildCompanionInviteFlexMessage(
     "https://liff.line.me/2012982178-tv5bKCY9",
@@ -119,8 +119,8 @@ async function main(): Promise<void> {
   assert.equal(companionInLineFlex.sender?.name, "อุ่นใจ · มุมพักใจ");
   const compInLineStr = JSON.stringify(companionInLineFlex.contents);
   assert.ok(compInLineStr.includes("teller=ounjai"), "Expected voice call URI when already in LINE mode");
-  assert.ok(compInLineStr.includes("tel:1323"), "Expected tel:1323 button in LINE-mode Flex");
-  assert.ok(compInLineStr.includes("checkin.dmh.go.th"), "Expected DMH checkin in LINE-mode Flex");
+  assert.equal(compInLineStr.includes("1323"), false, "Normal LINE-mode Flex must not include 1323");
+  assert.equal(compInLineStr.includes("checkin.dmh.go.th"), false, "Normal LINE-mode Flex must not include DMH checkin");
   assert.ok(compInLineStr.includes("กลับโหมดดูดวง"), "Expected clickable return-to-fortune action in LINE-mode Flex");
   console.log("[verify:companion] 3. buildCrisisSupportFlexMessage & buildCompanionInviteFlexMessage: PASS");
 
@@ -151,8 +151,11 @@ async function main(): Promise<void> {
     assert.ok(label.length > 0 && label.length <= 20, `Quick reply label invalid length (${label.length}): ${label}`);
   }
   assert.equal(qrStart.items[0]?.action.label, "กลับโหมดดูดวง");
-  assert.equal(qrProgress.items.length, 3, "Expected exactly 3 compact quick-reply buttons during active Ounjai chat");
+  assert.equal(qrProgress.items.length, 2, "Expected 2 compact quick-reply buttons (without 1323) during active Ounjai chat");
   assert.equal(qrProgress.items[0]?.action.label, "จบคุย·กลับดูดวง");
+  for (const item of [...qrStart.items, ...qrProgress.items]) {
+    assert.equal(JSON.stringify(item).includes("1323"), false, "Companion quick replies must not expose 1323");
+  }
 
   const escapeInputs = [
     "อยากเปิดไพ่เรื่องงาน",
@@ -223,7 +226,7 @@ async function main(): Promise<void> {
   const compSummaryStr = JSON.stringify(companionSummaryFlex.contents);
   assert.ok(compSummaryStr.includes("สิ่งที่ได้คลี่คลายวันนี้"), "Expected companion summary section title");
   assert.ok(compSummaryStr.includes("กำลังใจจากอุ่นใจ"), "Expected companion advice box title");
-  assert.ok(compSummaryStr.includes("1323"), "Expected 1323 hotline CTA in companion summary");
+  assert.equal(compSummaryStr.includes("1323"), false, "Companion summary must not expose 1323");
   assert.ok(compSummaryStr.includes("เปิดมุมพักใจ"), "Expected continue-in-LINE action in companion summary");
   assert.ok(compSummaryStr.includes("ใจเบาขึ้น"), "Expected non-truncated feedback label in companion summary");
   assert.equal(compSummaryStr.includes("สบายใจขึ้นมาก"), false, "Expected old truncated label removed");
@@ -261,7 +264,7 @@ async function main(): Promise<void> {
 
   const companionQuota = buildDailyQuotaMessage(30, true);
   assert.ok(companionQuota.text.includes("อุ่นใจ"), "Expected อุ่นใจ in companion quota message");
-  assert.ok(companionQuota.text.includes("1323"), "Expected 1323 in companion quota message");
+  assert.equal(companionQuota.text.includes("1323"), false, "Companion quota message must not include 1323");
   assert.ok(companionQuota.text.includes("30"), "Expected limit 30 in companion quota message");
 
   const defaultQuota = buildDailyQuotaMessage(30, false);
@@ -322,6 +325,7 @@ async function main(): Promise<void> {
   for (const token of ["เปิดมุมพักใจ", "ดวงวันนี้", "แนะนำตัว", "/forget"]) {
     assert.ok(helpJson.includes(token), `Expected ${token} in help menu Flex`);
   }
+  assert.equal(helpJson.includes("1323"), false, "Help menu Flex must not include 1323");
 
   const savedTicketFlex = buildSavedEventTicketFlexMessage({
     title: "ลงคลิป TikTok ลายมือ (11:45 น.)",
@@ -348,12 +352,14 @@ async function main(): Promise<void> {
   assert.equal(closingFlex.sender?.name, "อุ่นใจ · มุมพักใจ");
   assert.ok(closingJson.includes("ounjai.jpg"), "Expected ounjai.jpg in closing Flex header");
   assert.ok(closingJson.includes("วันนี้เหนื่อยมามากแล้ว"), "Expected closingNote in closing Flex");
-  assert.ok(closingJson.includes("tel:1323"), "Expected tel:1323 in closing Flex");
+  assert.equal(closingJson.includes("1323"), false, "Closing Flex must not include 1323");
 
   const companionQuotaFlex = buildDailyQuotaFlexMessage(30, true, appUrl);
   const compQuotaJson = assertValidFlex(companionQuotaFlex, "companionQuotaFlex");
   assert.equal(companionQuotaFlex.sender?.name, "อุ่นใจ · มุมพักใจ");
-  assert.ok(compQuotaJson.includes("tel:1323"), "Expected tel:1323 in companion quota Flex");
+  assert.equal(compQuotaJson.includes("1323"), false, "Companion quota Flex must not include 1323");
+  assert.equal(compQuotaJson.includes("checkin.dmh.go.th"), false, "Companion quota Flex must not include DMH checkin");
+  assert.ok(compQuotaJson.includes("กลับโหมดดูดวง"), "Expected switch-back button in companion quota Flex");
   assert.ok(compQuotaJson.includes("ounjai.jpg"), "Expected ounjai.jpg in companion quota Flex");
 
   const defaultQuotaFlex = buildDailyQuotaFlexMessage(30, false, appUrl);
@@ -526,6 +532,27 @@ async function main(): Promise<void> {
   }
   assert.equal(migration019Sql.includes("พี่สาว"), false, "Migration 019 must not contain พี่สาว");
   console.log("[verify:companion] 13. Migration 019 Ounjai v3 & companion duration: PASS");
+
+  // 14. Migration 020 removes everyday checkin.dmh.go.th / 1323 nudges while preserving crisis guardrail
+  const migration020Path = path.resolve(
+    process.cwd(),
+    "../../supabase/migrations/020_ounjai_remove_everyday_1323_dmh.sql"
+  );
+  const migration020Sql = fs.readFileSync(migration020Path, "utf8");
+  assert.equal(
+    migration020Sql.includes("checkin.dmh.go.th"),
+    false,
+    "Migration 020 must remove checkin.dmh.go.th from everyday prompts"
+  );
+  assert.ok(
+    migration020Sql.includes("เฉพาะกรณีฉุกเฉินเท่านั้น"),
+    "Expected emergency-only clause in migration 020"
+  );
+  assert.ok(
+    migration020Sql.includes("1323"),
+    "Expected hidden emergency crisis guardrail in migration 020"
+  );
+  console.log("[verify:companion] 14. Migration 020 everyday 1323/DMH removal: PASS");
 
   console.log("COMPANION_AND_CRISIS_TESTS_PASSED");
 }

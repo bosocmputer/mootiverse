@@ -177,29 +177,11 @@ export function CompanionChatMode({
           </button>
         </div>
 
-        {/* Non-Medical AI Transparency + Direct 1323 Support Links */}
-        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#6EC29C]/20 pt-2.5 text-[10px] text-[#D9CFE8]">
+        {/* Non-Medical AI Transparency Disclaimer */}
+        <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#6EC29C]/20 pt-2.5 text-[10px] text-[#D9CFE8]">
           <span>
-            เพื่อนรับฟัง AI เบื้องต้น (ไม่ใช่แพทย์หรือนักจิตวิทยา)
+            เพื่อนรับฟังและคู่คิด AI เบื้องต้น (ไม่ใช่แพทย์หรือนักจิตวิทยา)
           </span>
-          <div className="flex items-center gap-2">
-            <a
-              href="tel:1323"
-              className="inline-flex items-center gap-1 rounded-lg bg-[#6EC29C]/15 px-2 py-0.5 font-semibold text-[#6EC29C] hover:bg-[#6EC29C]/25"
-            >
-              <Phone className="h-2.5 w-2.5" />
-              โทร 1323
-            </a>
-            <a
-              href="https://checkin.dmh.go.th/"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 rounded-lg border border-[#2E2245] bg-[#140E20] px-2 py-0.5 text-[#ECD29E] hover:border-[#D4AF6A]/60"
-            >
-              <span>ประเมินใจ</span>
-              <ExternalLink className="h-2.5 w-2.5" />
-            </a>
-          </div>
         </div>
       </div>
 
