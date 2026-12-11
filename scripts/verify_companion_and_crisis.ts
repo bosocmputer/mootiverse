@@ -33,8 +33,10 @@ import {
   type LineFlexMessage
 } from "../apps/api/src/services/line.js";
 import {
+  areSameDayEventsDuplicate,
   COMPANION_MODE_TTL_MS,
   isCompanionModeActive,
+  normalizeMemoryState,
   normalizeThaiEventDate
 } from "../apps/api/src/services/memory.js";
 import {
@@ -438,6 +440,67 @@ async function main(): Promise<void> {
     "Expected empty state text in empty Agenda Flex"
   );
   console.log("[verify:companion] 11. stripLineMarkdown & upcoming events Agenda Flex card: PASS");
+
+  // 12. Same-day near-duplicate upcoming event deduplication
+  assert.equal(
+    areSameDayEventsDuplicate(
+      "ลงคลิป TikTok ลายมือ (11:45 น.)",
+      "ลงคลิป TikTok ลายมือ"
+    ),
+    true
+  );
+  assert.equal(
+    areSameDayEventsDuplicate(
+      "ประชุมคุณกานต์ เรื่องขนส่ง Partner Flash (11:00 น.)",
+      "ประชุมคุณกานต์ เรื่องขนส่ง"
+    ),
+    true
+  );
+  assert.equal(
+    areSameDayEventsDuplicate(
+      "ประชุมคุณกานต์ (11:00 น.)",
+      "หาหมอฟัน (16:00 น.)"
+    ),
+    false
+  );
+
+  const normalizedDedupe = normalizeMemoryState(
+    {
+      upcomingEvents: [
+        {
+          id: "2026-12-12:ev1",
+          title: "ลงคลิป TikTok ลายมือ",
+          eventDate: "2026-12-12"
+        },
+        {
+          id: "2026-12-12:ev2",
+          title: "ลงคลิป TikTok ลายมือ (11:45 น.)",
+          eventDate: "2026-12-12"
+        },
+        {
+          id: "2026-12-12:ev3",
+          title: "หาหมอฟัน (16:00 น.)",
+          eventDate: "2026-12-12"
+        }
+      ]
+    },
+    null,
+    "2026-12-11"
+  );
+  assert.equal(
+    normalizedDedupe.upcomingEvents.length,
+    2,
+    "Expected same-day near-duplicate events to collapse into 1 + 1 distinct event"
+  );
+  const tiktokEv = normalizedDedupe.upcomingEvents.find((e) =>
+    e.title.includes("TikTok")
+  );
+  assert.equal(
+    tiktokEv?.title,
+    "ลงคลิป TikTok ลายมือ (11:45 น.)",
+    "Expected deduplication to keep the richer event title"
+  );
+  console.log("[verify:companion] 12. Same-day upcoming event deduplication: PASS");
 
   console.log("COMPANION_AND_CRISIS_TESTS_PASSED");
 }

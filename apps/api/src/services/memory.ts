@@ -254,6 +254,63 @@ function buildEventId(eventDate: string, title: string): string {
   return `${eventDate}:${asciiSlug || "event"}`;
 }
 
+function normalizeEventCoreTitle(title: string): string {
+  return title
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/(?:ตอน|เวลา)?\s*\d{1,2}[:.]\d{2}\s*(?:น\.?)?/g, " ")
+    .replace(/\d{1,2}\s*โมง(?:\s*เช้า|\s*เย็น)?/g, " ")
+    .replace(/[\s"'`.,:;!?()[\]{}\-–—]+/g, "");
+}
+
+export function areSameDayEventsDuplicate(titleA: string, titleB: string): boolean {
+  const fullA = titleA
+    .toLowerCase()
+    .replace(/[\s"'`.,:;!?()[\]{}\-–—]+/g, "");
+  const fullB = titleB
+    .toLowerCase()
+    .replace(/[\s"'`.,:;!?()[\]{}\-–—]+/g, "");
+  if (fullA && fullA === fullB) {
+    return true;
+  }
+
+  const coreA = normalizeEventCoreTitle(titleA);
+  const coreB = normalizeEventCoreTitle(titleB);
+  if (coreA.length >= 4 && coreB.length >= 4) {
+    return (
+      coreA === coreB || coreA.includes(coreB) || coreB.includes(coreA)
+    );
+  }
+  return false;
+}
+
+function mergeDuplicateUpcomingEvent(
+  existing: UpcomingEventItem,
+  incoming: UpcomingEventItem
+): UpcomingEventItem {
+  const preferredTitle =
+    incoming.title.length > existing.title.length
+      ? incoming.title
+      : existing.title;
+  const existingNote = existing.note?.trim() ?? "";
+  const incomingNote = incoming.note?.trim() ?? "";
+  const preferredNote =
+    incomingNote.length > existingNote.length
+      ? incomingNote
+      : existingNote || incomingNote;
+  const remindedAt = existing.remindedAt ?? incoming.remindedAt ?? null;
+  const checkedInAt = existing.checkedInAt ?? incoming.checkedInAt ?? null;
+
+  return {
+    id: existing.id,
+    title: preferredTitle,
+    eventDate: existing.eventDate,
+    ...(preferredNote ? { note: preferredNote } : {}),
+    ...(remindedAt ? { remindedAt } : {}),
+    ...(checkedInAt ? { checkedInAt } : {})
+  };
+}
+
 function buildPredictionId(date: string, discipline: string, summary: string): string {
   const slug = summary
     .trim()
@@ -521,14 +578,35 @@ export function normalizeMemoryState(
             ? item.checkedInAt.trim().slice(0, 40)
             : null;
 
-        eventMap.set(id, {
+        const incomingEvent: UpcomingEventItem = {
           id,
           title,
           eventDate,
           ...(note ? { note } : {}),
           ...(remindedAt ? { remindedAt } : {}),
           ...(checkedInAt ? { checkedInAt } : {})
-        });
+        };
+
+        let duplicateKey: string | null = null;
+        for (const [k, existing] of eventMap.entries()) {
+          if (
+            k === id ||
+            (existing.eventDate === eventDate &&
+              areSameDayEventsDuplicate(existing.title, title))
+          ) {
+            duplicateKey = k;
+            break;
+          }
+        }
+        if (duplicateKey) {
+          const existing = eventMap.get(duplicateKey)!;
+          eventMap.set(
+            duplicateKey,
+            mergeDuplicateUpcomingEvent(existing, incomingEvent)
+          );
+        } else {
+          eventMap.set(id, incomingEvent);
+        }
       }
     }
 
@@ -1357,20 +1435,42 @@ export function applyMemoryDeltaToState(
       const eventDate = ev.event_date.trim().slice(0, 10);
       if (!title || parseIsoDateUtcMs(eventDate) === null) continue;
       const id = buildEventId(eventDate, title);
-      const existing = next.upcomingEvents.find((e) => e.id === id);
-      next.upcomingEvents = next.upcomingEvents.filter((e) => e.id !== id);
-      const note =
+      const rawNote =
         typeof ev.note === "string" && ev.note.trim().length > 0
           ? ev.note.trim().slice(0, 100)
-          : existing?.note;
-      next.upcomingEvents.push({
+          : undefined;
+      const incomingEvent: UpcomingEventItem = {
         id,
         title,
         eventDate,
-        ...(note ? { note } : {}),
-        ...(existing?.remindedAt ? { remindedAt: existing.remindedAt } : {}),
-        ...(existing?.checkedInAt ? { checkedInAt: existing.checkedInAt } : {})
-      });
+        ...(rawNote ? { note: rawNote } : {})
+      };
+
+      const matches = next.upcomingEvents.filter(
+        (e) =>
+          e.id === id ||
+          (e.eventDate === eventDate &&
+            areSameDayEventsDuplicate(e.title, title))
+      );
+
+      if (matches.length > 0) {
+        let merged = matches[0]!;
+        for (let i = 1; i < matches.length; i += 1) {
+          merged = mergeDuplicateUpcomingEvent(merged, matches[i]!);
+        }
+        merged = mergeDuplicateUpcomingEvent(merged, incomingEvent);
+        next.upcomingEvents = next.upcomingEvents.filter(
+          (e) =>
+            e.id !== id &&
+            !(
+              e.eventDate === eventDate &&
+              areSameDayEventsDuplicate(e.title, title)
+            )
+        );
+        next.upcomingEvents.push(merged);
+      } else {
+        next.upcomingEvents.push(incomingEvent);
+      }
     }
   }
 
