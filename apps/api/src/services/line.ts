@@ -3595,27 +3595,65 @@ function buildCompactActionTile(params: {
   labelColor?: string;
   captionColor?: string;
   flex?: number;
+  align?: "start" | "center";
+  showChevron?: boolean;
 }): Record<string, unknown> {
-  const contents: Record<string, unknown>[] = [
+  const alignProp = params.align === "center" ? { align: "center" } : {};
+  const textContents: Record<string, unknown>[] = [
     {
       type: "text",
       text: params.label,
       size: "xs",
       weight: "bold",
       color: params.labelColor ?? "#F5F0FA",
-      wrap: true
+      wrap: true,
+      ...alignProp
     }
   ];
   if (params.caption) {
-    contents.push({
+    textContents.push({
       type: "text",
       text: params.caption,
       size: "xxs",
       color: params.captionColor ?? "#B0A2C6",
       margin: "xs",
-      wrap: true
+      wrap: true,
+      ...alignProp
     });
   }
+
+  if (params.showChevron) {
+    return {
+      type: "box",
+      layout: "horizontal",
+      ...(typeof params.flex === "number" ? { flex: params.flex } : {}),
+      alignItems: "center",
+      spacing: "sm",
+      backgroundColor: params.bgColor ?? "#1E1530",
+      borderColor: params.borderColor ?? "#2E2245",
+      borderWidth: "1px",
+      cornerRadius: "10px",
+      paddingAll: "10px",
+      action: params.action,
+      contents: [
+        {
+          type: "box",
+          layout: "vertical",
+          flex: 1,
+          contents: textContents
+        },
+        {
+          type: "text",
+          text: "›",
+          size: "md",
+          weight: "bold",
+          color: params.labelColor ?? "#B0A2C6",
+          flex: 0
+        }
+      ]
+    };
+  }
+
   return {
     type: "box",
     layout: "vertical",
@@ -3626,7 +3664,7 @@ function buildCompactActionTile(params: {
     cornerRadius: "10px",
     paddingAll: "10px",
     action: params.action,
-    contents
+    contents: textContents
   };
 }
 
@@ -3832,6 +3870,7 @@ export function buildHelpMenuFlexMessage(
       borderColor: "#2B5B4A",
       labelColor: "#6EC29C",
       captionColor: "#A7D7C5",
+      showChevron: true,
       action: {
         type: "message",
         label: "คุยระบายกับอุ่นใจในแชต",
@@ -3849,6 +3888,7 @@ export function buildHelpMenuFlexMessage(
         borderColor: "#2B5B4A",
         labelColor: "#F5F0FA",
         captionColor: "#A7D7C5",
+        showChevron: true,
         action: {
           type: "uri",
           label: "โทรคุยสดกับอุ่นใจ",
@@ -3896,18 +3936,21 @@ export function buildHelpMenuFlexMessage(
                 label: "สแกนดูลายมือ 6 เส้น · หมอดูคำออย",
                 caption: "สแกนสดผ่านกล้อง ไม่เก็บภาพต้นฉบับ",
                 labelColor: "#ECD29E",
+                showChevron: true,
                 action: palmAction
               }),
               buildCompactActionTile({
                 label: "เปิดไพ่ทาโรต์ 78 ใบ · เซีย (Seer)",
                 caption: "ถามเรื่องงาน เงิน ความรัก โชคลาภ สุขภาพ",
                 labelColor: "#ECD29E",
+                showChevron: true,
                 action: tarotAction
               }),
               buildCompactActionTile({
                 label: "ดวงประจำวัน & สีเสื้อมงคล",
                 caption: "เปิดไพ่พลังใจวันละ 1 ครั้ง พร้อมข้อควรระวัง",
                 labelColor: "#F5F0FA",
+                showChevron: true,
                 action: {
                   type: "message",
                   label: "ดวงประจำวัน · สีเสื้อ",
@@ -3945,6 +3988,7 @@ export function buildHelpMenuFlexMessage(
                     bgColor: "#140E20",
                     borderColor: "#433263",
                     labelColor: "#ECD29E",
+                    align: "center",
                     action: {
                       type: "message",
                       label: "เปิดดวงเช้า 07:30",
@@ -3957,6 +4001,7 @@ export function buildHelpMenuFlexMessage(
                     bgColor: "#140E20",
                     borderColor: "#2E2245",
                     labelColor: "#D9CFE8",
+                    align: "center",
                     action: {
                       type: "message",
                       label: "พักดวงเช้า",
@@ -3976,6 +4021,7 @@ export function buildHelpMenuFlexMessage(
                     bgColor: "#140E20",
                     borderColor: "#433263",
                     labelColor: "#F5F0FA",
+                    align: "center",
                     action: {
                       type: "message",
                       label: "ดูการ์ดแนะนำตัว",
@@ -3988,6 +4034,7 @@ export function buildHelpMenuFlexMessage(
                     bgColor: "#140E20",
                     borderColor: "#2E2245",
                     labelColor: "#F6A5AE",
+                    align: "center",
                     action: {
                       type: "message",
                       label: "ล้างความจำ PDPA",
@@ -4178,7 +4225,7 @@ export function buildChatGuideFlexMessage(
         contents: [
           {
             type: "text",
-            text: `คุยกับ${greet}ได้ทุกเรื่องในแชต LINE นี้เลยนะคะ ทั้งถามขยายความคำทำนายย้อนหลัง ฝากเตือนวันสำคัญ หรือสลับไปพักใจกับอุ่นใจค่ะ`,
+            text: `${greet}พิมพ์คุยได้ทุกเรื่องในแชต LINE นี้เลยนะคะ ทั้งถามขยายความคำทำนายย้อนหลัง ฝากเตือนวันสำคัญ หรือสลับไปพักใจกับอุ่นใจค่ะ`,
             size: "xs",
             color: "#D9CFE8",
             lineSpacing: "5px",
@@ -4187,8 +4234,8 @@ export function buildChatGuideFlexMessage(
           {
             type: "box",
             layout: "vertical",
-            backgroundColor: "#1E1530",
-            borderColor: "#2E2245",
+            backgroundColor: "#110B1C",
+            borderColor: "#261B3B",
             borderWidth: "1px",
             cornerRadius: "10px",
             paddingAll: "12px",
@@ -4207,8 +4254,16 @@ export function buildChatGuideFlexMessage(
             layout: "vertical",
             spacing: "xs",
             contents: [
+              {
+                type: "text",
+                text: "แตะเพื่อเริ่มทันที",
+                size: "xxs",
+                weight: "bold",
+                color: "#B8A3E3"
+              },
               buildCompactActionTile({
                 label: "เช็กดวงและสีเสื้อมงคลวันนี้",
+                showChevron: true,
                 action: {
                   type: "message",
                   label: "เช็กดวงวันนี้",
@@ -4217,6 +4272,7 @@ export function buildChatGuideFlexMessage(
               }),
               buildCompactActionTile({
                 label: "เช็กนัดสำคัญที่ฝากเตือนไว้",
+                showChevron: true,
                 action: {
                   type: "message",
                   label: "เช็กนัดที่ฝากเตือน",
@@ -4228,6 +4284,7 @@ export function buildChatGuideFlexMessage(
                 bgColor: "#122922",
                 borderColor: "#2B5B4A",
                 labelColor: "#6EC29C",
+                showChevron: true,
                 action: {
                   type: "message",
                   label: "เข้ามุมพักใจ",
@@ -4330,6 +4387,7 @@ export function buildCompanionClosingFlexMessage(
             bgColor: "#122922",
             borderColor: "#6EC29C",
             labelColor: "#6EC29C",
+            align: "center",
             action: {
               type: "message",
               label: "กลับมาคุยกับอุ่นใจ",
@@ -4342,6 +4400,7 @@ export function buildCompanionClosingFlexMessage(
             bgColor: "#140E20",
             borderColor: "#2E2245",
             labelColor: "#F5F0FA",
+            align: "center",
             action: {
               type: "uri",
               label: "โทร 1323",
