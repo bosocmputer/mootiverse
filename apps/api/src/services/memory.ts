@@ -1898,6 +1898,60 @@ export async function saveUpcomingEventForUser(
   };
 }
 
+export async function deleteUpcomingEventForUser(
+  lineUserId: string,
+  eventId: string
+): Promise<{
+  deleted: boolean;
+  deletedTitle: string | null;
+  remainingEvents: UpcomingEventItem[];
+}> {
+  const user = await ensureUser(lineUserId);
+  const todayIso = getBangkokDateIso();
+  const state = normalizeMemoryState(
+    user.memory_state,
+    user.profile_summary,
+    todayIso
+  );
+  const cleanId = eventId.trim();
+  if (!cleanId) {
+    return {
+      deleted: false,
+      deletedTitle: null,
+      remainingEvents: state.upcomingEvents
+    };
+  }
+
+  const target = state.upcomingEvents.find((ev) => ev.id === cleanId);
+  if (!target) {
+    return {
+      deleted: false,
+      deletedTitle: null,
+      remainingEvents: state.upcomingEvents
+    };
+  }
+
+  const remainingEvents = state.upcomingEvents.filter((ev) => ev.id !== cleanId);
+  const nextState: UserMemoryState = {
+    ...state,
+    upcomingEvents: remainingEvents
+  };
+  const pool = getPool();
+  await pool.query(
+    `update public.users
+     set memory_state = $2::jsonb,
+         updated_at = now()
+     where line_user_id = $1`,
+    [lineUserId, JSON.stringify(nextState)]
+  );
+
+  return {
+    deleted: true,
+    deletedTitle: target.title,
+    remainingEvents
+  };
+}
+
 export async function incrementSessionsSinceCompaction(
   lineUserId: string
 ): Promise<void> {

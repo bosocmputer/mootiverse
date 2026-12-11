@@ -184,6 +184,16 @@ function formatThaiShortDate(isoDate: string): string {
   return `${Number(m[3])}/${Number(m[2])}/${Number(m[1]) + 543}`;
 }
 
+export function stripLineMarkdown(text: string): string {
+  return text
+    .replace(/\*\*([\s\S]*?)\*\*/g, "$1")
+    .replace(/__([\s\S]*?)__/g, "$1")
+    .replace(/\*\*/g, "")
+    .replace(/^[ \t]*#{1,6}[ \t]+/gm, "")
+    .replace(/`/g, "")
+    .trim();
+}
+
 export async function generateMaeMorChatReply(
   user: UserRecord,
   recentLogs: ChatLogRow[],
@@ -320,10 +330,12 @@ export async function generateMaeMorChatReply(
   }
 
   const parts = response.candidates?.[0]?.content?.parts ?? [];
-  const rawText = parts
-    .map((p) => (typeof p.text === "string" ? p.text : ""))
-    .join("")
-    .trim();
+  const rawText = stripLineMarkdown(
+    parts
+      .map((p) => (typeof p.text === "string" ? p.text : ""))
+      .join("")
+      .trim()
+  );
 
   const replyText = savedEvent && !rawText
     ? `บันทึกเตือน "${savedEvent.title}" วันที่ ${formatThaiShortDate(savedEvent.eventDate)} ไว้ในระบบเรียบร้อยแล้วนะคะ ระบบจะส่งการ์ดเตือนให้ช่วงเช้า 08:00–10:30 น. ค่ะ`

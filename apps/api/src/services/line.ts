@@ -4729,3 +4729,328 @@ export function buildMemoryOptOutReminderFlexMessage(
     }
   };
 }
+
+export interface UpcomingEventsListFlexInput {
+  events: Array<{
+    id: string;
+    title: string;
+    eventDate: string;
+    remindedAt?: string | null;
+  }>;
+  todayIso: string;
+  nickname?: string | null;
+  liffUrl?: string;
+  assetBaseUrl?: string;
+  statusBanner?: string | null;
+}
+
+function parseIsoDayUtc(iso: string): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim());
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const ms = Date.UTC(y, mo - 1, d);
+  const dt = new Date(ms);
+  if (
+    dt.getUTCFullYear() !== y ||
+    dt.getUTCMonth() !== mo - 1 ||
+    dt.getUTCDate() !== d
+  ) {
+    return null;
+  }
+  return ms;
+}
+
+export function buildUpcomingEventsListFlexMessage(
+  input: UpcomingEventsListFlexInput
+): LineFlexMessage {
+  const base = resolveAssetBaseUrl(input.assetBaseUrl) || FALLBACK_PUBLIC_APP_URL;
+  const cleanLiff = (input.liffUrl ?? "").trim();
+  const sep = cleanLiff.includes("?") ? "&" : "?";
+  const cleanNick = input.nickname?.trim();
+  const todayMs = parseIsoDayUtc(input.todayIso);
+
+  const activeEvents = input.events
+    .map((ev) => {
+      const evMs = parseIsoDayUtc(ev.eventDate);
+      const diffDays =
+        evMs !== null && todayMs !== null
+          ? Math.round((evMs - todayMs) / (24 * 60 * 60 * 1000))
+          : ev.eventDate >= input.todayIso
+            ? 0
+            : -1;
+      return { ev, diffDays };
+    })
+    .filter((entry) => entry.diffDays >= 0)
+    .sort((a, b) => a.ev.eventDate.localeCompare(b.ev.eventDate))
+    .slice(0, 8);
+
+  const headerSubtitle = cleanNick
+    ? `ของคุณ${cleanNick} · ${activeEvents.length} รายการ`
+    : `${activeEvents.length} รายการที่กำลังจะมาถึง`;
+
+  const bodyContents: Record<string, unknown>[] = [];
+  if (input.statusBanner?.trim()) {
+    bodyContents.push({
+      type: "box",
+      layout: "vertical",
+      backgroundColor: "#122922",
+      borderColor: "#2B5B4A",
+      borderWidth: "1px",
+      cornerRadius: "10px",
+      paddingAll: "10px",
+      contents: [
+        {
+          type: "text",
+          text: input.statusBanner.trim(),
+          size: "xxs",
+          weight: "bold",
+          color: "#6EC29C",
+          wrap: true
+        }
+      ]
+    });
+  }
+
+  if (activeEvents.length === 0) {
+    bodyContents.push(
+      {
+        type: "box",
+        layout: "vertical",
+        backgroundColor: "#1E1530",
+        borderColor: "#2E2245",
+        borderWidth: "1px",
+        cornerRadius: "12px",
+        paddingAll: "14px",
+        spacing: "xs",
+        contents: [
+          {
+            type: "text",
+            text: "ตอนนี้ยังไม่มีนัดหมายหรือเตือนความจำที่บันทึกไว้ค่ะ",
+            size: "xs",
+            weight: "bold",
+            color: "#F5F0FA",
+            wrap: true
+          },
+          {
+            type: "text",
+            text: "ฝากเตือนได้ตลอดเวลา เพื่อให้ระบบส่งการ์ดเตือนช่วงเช้า 08:00–10:30 น.",
+            size: "xxs",
+            color: "#B0A2C6",
+            wrap: true
+          }
+        ]
+      },
+      {
+        type: "box",
+        layout: "vertical",
+        backgroundColor: "#110B1C",
+        borderColor: "#261B3B",
+        borderWidth: "1px",
+        cornerRadius: "10px",
+        paddingAll: "12px",
+        contents: [
+          {
+            type: "text",
+            text: "ตัวอย่าง: พิมพ์ \"14/12 มีประชุม 11 โมง\" ส่งมาในแชตนี้ได้เลยค่ะ",
+            size: "xxs",
+            color: "#ECD29E",
+            wrap: true
+          }
+        ]
+      }
+    );
+  } else {
+    for (const { ev, diffDays } of activeEvents) {
+      const countdownLabel =
+        diffDays === 0
+          ? "วันนี้"
+          : diffDays === 1
+            ? "พรุ่งนี้"
+            : `อีก ${diffDays} วัน`;
+      const badgeBg =
+        diffDays === 0 ? "#3B280A" : diffDays === 1 ? "#2F1F09" : "#261A3D";
+      const badgeColor =
+        diffDays === 0 ? "#FBBF24" : diffDays === 1 ? "#ECD29E" : "#B8A3E3";
+      const cardBorder = diffDays <= 1 ? "#433263" : "#2E2245";
+      const cleanTitle = ev.title.trim() || "นัดสำคัญ";
+      const statusText = ev.remindedAt
+        ? "แจ้งเตือนแล้ว"
+        : "รอส่งการ์ดเตือน 08:00–10:30 น.";
+      const statusColor = ev.remindedAt ? "#6EC29C" : "#B0A2C6";
+
+      bodyContents.push({
+        type: "box",
+        layout: "vertical",
+        backgroundColor: "#1E1530",
+        borderColor: cardBorder,
+        borderWidth: "1px",
+        cornerRadius: "10px",
+        paddingAll: "12px",
+        contents: [
+          {
+            type: "box",
+            layout: "horizontal",
+            alignItems: "center",
+            spacing: "sm",
+            contents: [
+              {
+                type: "box",
+                layout: "vertical",
+                flex: 0,
+                backgroundColor: badgeBg,
+                cornerRadius: "6px",
+                paddingStart: "8px",
+                paddingEnd: "8px",
+                paddingTop: "3px",
+                paddingBottom: "3px",
+                contents: [
+                  {
+                    type: "text",
+                    text: countdownLabel,
+                    size: "xxs",
+                    weight: "bold",
+                    color: badgeColor
+                  }
+                ]
+              },
+              {
+                type: "text",
+                text: formatThaiCalendarDate(ev.eventDate),
+                size: "xxs",
+                weight: "bold",
+                color: "#ECD29E",
+                flex: 1,
+                wrap: true
+              },
+              {
+                type: "box",
+                layout: "vertical",
+                flex: 0,
+                backgroundColor: "#27131D",
+                borderColor: "#7F3342",
+                borderWidth: "1px",
+                cornerRadius: "6px",
+                paddingStart: "8px",
+                paddingEnd: "8px",
+                paddingTop: "3px",
+                paddingBottom: "3px",
+                action: {
+                  type: "postback",
+                  label: "ลบนัด",
+                  data: `action=delete_event&eid=${encodeURIComponent(ev.id)}`
+                },
+                contents: [
+                  {
+                    type: "text",
+                    text: "ลบ",
+                    size: "xxs",
+                    weight: "bold",
+                    color: "#F6A5AE",
+                    align: "center"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            type: "text",
+            text: cleanTitle,
+            size: "xs",
+            weight: "bold",
+            color: "#F5F0FA",
+            wrap: true,
+            margin: "sm"
+          },
+          {
+            type: "text",
+            text: statusText,
+            size: "xxs",
+            color: statusColor,
+            wrap: true,
+            margin: "xs"
+          }
+        ]
+      });
+    }
+  }
+
+  const footerContents: Record<string, unknown>[] = [];
+  if (cleanLiff) {
+    footerContents.push({
+      type: "box",
+      layout: "vertical",
+      backgroundColor: "#140E20",
+      borderColor: "#433263",
+      borderWidth: "1px",
+      cornerRadius: "8px",
+      paddingAll: "10px",
+      action: {
+        type: "uri",
+        label: "เปิดสมุดบันทึกดวง",
+        uri: `${cleanLiff}${sep}tab=history`
+      },
+      contents: [
+        {
+          type: "text",
+          text: "เปิดสมุดบันทึกดวง",
+          size: "xs",
+          weight: "bold",
+          color: "#ECD29E",
+          align: "center"
+        }
+      ]
+    });
+  }
+  footerContents.push({
+    type: "text",
+    text: "พิมพ์เพิ่มนัดใหม่ได้ทันที เช่น '15/12 สัมภาษณ์งาน 10 โมง'",
+    size: "xxs",
+    color: "#B0A2C6",
+    align: "center",
+    wrap: true
+  });
+
+  const altText =
+    activeEvents.length === 0
+      ? "รายการนัด & เตือนความจำ Mootiverse · ยังไม่มีนัดค้างค่ะ"
+      : `รายการนัด & เตือนความจำ (${activeEvents.length} รายการ): ${activeEvents
+          .slice(0, 2)
+          .map((e) => e.ev.title.trim())
+          .filter(Boolean)
+          .join(", ")}`.slice(0, 380);
+
+  return {
+    type: "flex",
+    altText,
+    contents: {
+      type: "bubble",
+      size: "mega",
+      styles: {
+        header: { backgroundColor: "#0B0712" },
+        body: { backgroundColor: "#140E20" },
+        footer: { backgroundColor: "#0B0712" }
+      },
+      header: buildMootiverseFlexHeader(
+        "รายการนัด & เตือนความจำ",
+        headerSubtitle,
+        base
+      ),
+      body: {
+        type: "box",
+        layout: "vertical",
+        paddingAll: "16px",
+        spacing: "sm",
+        contents: bodyContents
+      },
+      footer: {
+        type: "box",
+        layout: "vertical",
+        paddingAll: "14px",
+        spacing: "sm",
+        contents: footerContents
+      }
+    }
+  };
+}

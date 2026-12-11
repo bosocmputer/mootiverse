@@ -3,7 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   extractExplicitReminderFromUserText,
-  MEMORY_OPT_OUT_REMINDER_NOTICE
+  MEMORY_OPT_OUT_REMINDER_NOTICE,
+  stripLineMarkdown
 } from "../apps/api/src/services/ai-chat.js";
 import { shouldAutoEscapeCompanionToFortune } from "../apps/api/src/services/companion.js";
 import {
@@ -27,6 +28,7 @@ import {
   buildPalmInviteFlexMessage,
   buildSavedEventTicketFlexMessage,
   buildSessionSummaryFlexMessage,
+  buildUpcomingEventsListFlexMessage,
   buildWelcomeCarouselFlexMessage,
   type LineFlexMessage
 } from "../apps/api/src/services/line.js";
@@ -371,6 +373,71 @@ async function main(): Promise<void> {
   assert.equal(palmJson.includes("4 เส้น"), false, "palmInvite must not mention 4 เส้น");
   assert.equal(palmJson.includes("อัปโหลด"), false, "palmInvite must not mention อัปโหลด");
   console.log("[verify:companion] 10. Upgraded LINE Flex cards & 6-line palm parity: PASS");
+
+  // 11. Markdown stripping & upcoming events Agenda Flex card
+  const stripped = stripLineMarkdown(
+    "- **12 ธันวาคม 2569 (พรุ่งนี้):** ลงคลิป TikTok\n### หัวข้อ `โค้ด`"
+  );
+  assert.equal(stripped.includes("**"), false, "stripLineMarkdown must remove **");
+  assert.equal(stripped.includes("###"), false, "stripLineMarkdown must remove ### headings");
+  assert.equal(stripped.includes("`"), false, "stripLineMarkdown must remove backticks");
+  assert.ok(stripped.includes("12 ธันวาคม 2569"), "stripLineMarkdown must preserve text content");
+
+  const agendaFlex = buildUpcomingEventsListFlexMessage({
+    events: [
+      {
+        id: "ev_today",
+        title: "ประชุมเช้า",
+        eventDate: "2026-12-11",
+        remindedAt: "2026-12-11T01:30:00Z"
+      },
+      {
+        id: "ev_tomorrow",
+        title: "ลงคลิป TikTok ลายมือ (11:45 น.)",
+        eventDate: "2026-12-12",
+        remindedAt: null
+      },
+      {
+        id: "ev_later",
+        title: "ประชุมคุณกานต์ เรื่องขนส่ง Partner Flash",
+        eventDate: "2026-12-14",
+        remindedAt: null
+      }
+    ],
+    todayIso: "2026-12-11",
+    nickname: "บอส",
+    liffUrl,
+    assetBaseUrl: appUrl,
+    statusBanner: 'ลบรายการ "ทดสอบเก่า" เรียบร้อยแล้วค่ะ'
+  });
+  const agendaJson = assertValidFlex(agendaFlex, "upcomingEventsListPopulated");
+  for (const token of [
+    "วันนี้",
+    "พรุ่งนี้",
+    "อีก 3 วัน",
+    "แจ้งเตือนแล้ว",
+    "รอส่งการ์ดเตือน 08:00–10:30 น.",
+    "action=delete_event&eid=ev_today",
+    "action=delete_event&eid=ev_tomorrow",
+    "action=delete_event&eid=ev_later",
+    "ลบรายการ"
+  ]) {
+    assert.ok(agendaJson.includes(token), `Expected ${token} in populated Agenda Flex`);
+  }
+
+  const emptyAgendaFlex = buildUpcomingEventsListFlexMessage({
+    events: [],
+    todayIso: "2026-12-11",
+    nickname: null,
+    liffUrl,
+    assetBaseUrl: appUrl
+  });
+  const emptyAgendaJson = assertValidFlex(emptyAgendaFlex, "upcomingEventsListEmpty");
+  assert.ok(
+    emptyAgendaJson.includes("ยังไม่มีนัดหมายหรือเตือนความจำ"),
+    "Expected empty state text in empty Agenda Flex"
+  );
+  console.log("[verify:companion] 11. stripLineMarkdown & upcoming events Agenda Flex card: PASS");
 
   console.log("COMPANION_AND_CRISIS_TESTS_PASSED");
 }

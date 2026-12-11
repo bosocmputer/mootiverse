@@ -11,6 +11,7 @@ import {
   buildCrisisSupportReplyText,
   detectCrisisSignal
 } from "../services/crisis-safety.js";
+import { getBangkokDateInfo } from "../services/daily-horoscope.js";
 import { upsertSessionFeedback } from "../services/feedback.js";
 import {
   buildBetaLockedFlexMessage,
@@ -28,6 +29,7 @@ import {
   buildPalmInviteFlexMessage,
   buildSavedEventTicketFlexMessage,
   buildTarotSessionFlexMessage,
+  buildUpcomingEventsListFlexMessage,
   buildWelcomeCarouselFlexMessage,
   type LineMessage,
   replyLineMessages,
@@ -36,11 +38,13 @@ import {
 } from "../services/line.js";
 import {
   appendChatTurn,
+  deleteUpcomingEventForUser,
   ensureUser,
   extractAndMergeChatMemory,
   getDailyChatCount,
   getRecentChatLogs,
   isCompanionModeActive,
+  normalizeMemoryState,
   setUserChatMode,
   setUserMemoryOptOut,
   wipeUserMemoryPdpa
@@ -201,6 +205,55 @@ function isPalmReadingQuery(rawText: string): boolean {
   );
 }
 
+const UPCOMING_EVENTS_LIST_COMMANDS = new Set([
+  "เช็กนัด",
+  "เช็คนัด",
+  "ดูนัด",
+  "รายการนัด",
+  "รายการเตือน",
+  "เตือนความจำ",
+  "นัดหมาย",
+  "มีเตือนความจำอะไรบ้าง",
+  "ช่วงนี้มีนัดสำคัญอะไรบ้าง",
+  "มีนัดอะไรบ้าง",
+  "มีนัดอะไรไหม",
+  "มีเตือนอะไรบ้าง",
+  "ดูรายการเตือนความจำ",
+  "นัดที่ฝากเตือน",
+  "นัดที่ฝากไว้"
+]);
+
+function isUpcomingEventsListQuery(rawText: string): boolean {
+  const clean = rawText.trim().replace(/\s+/g, "");
+  if (!clean || clean.length > 42) return false;
+  if (
+    clean.includes("ฝากเตือน") ||
+    clean.includes("ช่วยเตือน") ||
+    clean.includes("เตือนด้วย") ||
+    clean.includes("จดนัด") ||
+    clean.includes("ช่วยจำนัด")
+  ) {
+    return false;
+  }
+  if (UPCOMING_EVENTS_LIST_COMMANDS.has(clean)) {
+    return true;
+  }
+  const hasTopic =
+    clean.includes("เตือนความจำ") ||
+    clean.includes("เตือนนัด") ||
+    clean.includes("นัดสำคัญ") ||
+    clean.includes("มีนัด");
+  const hasAsk =
+    clean.includes("อะไรบ้าง") ||
+    clean.includes("อะไรไหม") ||
+    clean.includes("บ้าง") ||
+    clean.includes("เช็ก") ||
+    clean.includes("เช็ค") ||
+    clean.includes("ดู") ||
+    clean.includes("รายการ");
+  return hasTopic && hasAsk;
+}
+
 function withQuickReply(messages: LineMessage[]): LineMessage[] {
   if (messages.length === 0) return messages;
   const qr = buildDefaultQuickReply(env.PUBLIC_LIFF_URL);
@@ -333,6 +386,32 @@ lineWebhookRoutes.post("/line/webhook", async (c) => {
               withQuickReply([{ type: "text", text: replyCopy }])
             );
           }
+        } else if (params.get("action") === "delete_event") {
+          const user = await ensureUser(userId);
+          if (!user.is_beta_allowed) {
+            await replyLineMessages(replyToken, [buildBetaLockedFlexMessage(env.PUBLIC_APP_URL)]);
+            continue;
+          }
+          const eid = (params.get("eid") ?? "").trim();
+          const res = await deleteUpcomingEventForUser(userId, eid);
+          const todayIso = getBangkokDateInfo().dateIso;
+          const statusBanner =
+            res.deleted && res.deletedTitle
+              ? `ลบรายการ "${res.deletedTitle}" เรียบร้อยแล้วค่ะ`
+              : "ไม่พบรายการดังกล่าวหรือถูกลบไปแล้วค่ะ";
+          await replyLineMessages(
+            replyToken,
+            withQuickReply([
+              buildUpcomingEventsListFlexMessage({
+                events: res.remainingEvents,
+                todayIso,
+                nickname: user.nickname,
+                liffUrl: env.PUBLIC_LIFF_URL,
+                assetBaseUrl: env.PUBLIC_APP_URL,
+                statusBanner
+              })
+            ])
+          );
         }
         continue;
       }
@@ -520,6 +599,41 @@ lineWebhookRoutes.post("/line/webhook", async (c) => {
         exitCompanionIfActive();
         const horoscopeFlex = await buildDailyHoroscopeMessageForUser(userId);
         await replyLineMessages(replyToken, withQuickReply([horoscopeFlex]));
+        continue;
+      }
+
+      if (isUpcomingEventsListQuery(userText)) {
+        exitCompanionIfActive();
+        if (user.memory_opt_out) {
+          await replyLineMessages(
+            replyToken,
+            withQuickReply([
+              buildMemoryOptOutReminderFlexMessage(
+                env.PUBLIC_LIFF_URL,
+                env.PUBLIC_APP_URL
+              )
+            ])
+          );
+          continue;
+        }
+        const todayIso = getBangkokDateInfo().dateIso;
+        const state = normalizeMemoryState(
+          user.memory_state,
+          user.profile_summary,
+          todayIso
+        );
+        await replyLineMessages(
+          replyToken,
+          withQuickReply([
+            buildUpcomingEventsListFlexMessage({
+              events: state.upcomingEvents,
+              todayIso,
+              nickname: user.nickname,
+              liffUrl: env.PUBLIC_LIFF_URL,
+              assetBaseUrl: env.PUBLIC_APP_URL
+            })
+          ])
+        );
         continue;
       }
 
