@@ -32,6 +32,7 @@ const updateSettingsSchema = z
     daily_session_limit: z.number().int().min(1).max(50).optional(),
     global_daily_session_limit: z.number().int().min(1).max(1000).optional(),
     max_session_seconds: z.number().int().min(30).max(1200).optional(),
+    companion_max_session_seconds: z.number().int().min(60).max(900).optional(),
     gemini_voice: z
       .enum(["Sulafat", "Despina", "Vindemiatrix", "Kore", "Leda", "Aoede"])
       .optional(),

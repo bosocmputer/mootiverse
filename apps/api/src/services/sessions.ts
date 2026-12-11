@@ -127,7 +127,7 @@ export async function expireStaleSessionsForUser(
   lineUserId: string
 ): Promise<number> {
   const pool = getPool();
-  const staleThresholdSeconds = env.BETA_MAX_SESSION_SECONDS + 120;
+  const staleThresholdSeconds = Math.max(env.BETA_MAX_SESSION_SECONDS, 900) + 120;
   const res = await pool.query(
     `update public.sessions
      set status = 'timeout',
@@ -229,19 +229,49 @@ export async function getGlobalDailySessionCount(): Promise<number> {
 
 export async function getRecentSessionSummaries(
   lineUserId: string,
-  limit = 2
+  limit = 2,
+  options?: {
+    mode?: "fortune" | "companion";
+    withinHours?: number;
+  }
 ): Promise<RecentSessionRow[]> {
   const pool = getPool();
-  const res = await pool.query<RecentSessionRow>(
-    `select ai_summary, cards_drawn, created_at::text as created_at
-     from public.sessions
-     where user_id = $1
-       and status in ('completed', 'timeout')
-       and ai_summary is not null
-     order by created_at desc
-     limit $2`,
-    [lineUserId, limit]
-  );
+  const modeFilterSql =
+    options?.mode === "companion"
+      ? "and reading_type = 'companion'"
+      : options?.mode === "fortune"
+        ? "and coalesce(reading_type, 'tarot') <> 'companion'"
+        : "";
+  const withinHours =
+    typeof options?.withinHours === "number" && options.withinHours > 0
+      ? Math.round(options.withinHours)
+      : null;
+
+  const res =
+    withinHours !== null
+      ? await pool.query<RecentSessionRow>(
+          `select ai_summary, cards_drawn, created_at::text as created_at
+           from public.sessions
+           where user_id = $1
+             and status in ('completed', 'timeout')
+             and ai_summary is not null
+             ${modeFilterSql}
+             and created_at >= now() - make_interval(hours => $3)
+           order by created_at desc
+           limit $2`,
+          [lineUserId, limit, withinHours]
+        )
+      : await pool.query<RecentSessionRow>(
+          `select ai_summary, cards_drawn, created_at::text as created_at
+           from public.sessions
+           where user_id = $1
+             and status in ('completed', 'timeout')
+             and ai_summary is not null
+             ${modeFilterSql}
+           order by created_at desc
+           limit $2`,
+          [lineUserId, limit]
+        );
   return res.rows;
 }
 
@@ -412,7 +442,7 @@ export async function startAuthenticatedVoiceSession(
         getAppSettings(),
         getFortuneTellerPrompts(palmDisplay.id),
         getRecentChatLogs(lineUserId, 12),
-        getRecentSessionSummaries(lineUserId, 2)
+        getRecentSessionSummaries(lineUserId, 2, { mode: "fortune" })
       ]);
 
       let systemInstruction = persona.voice_system_prompt
@@ -441,7 +471,8 @@ export async function startAuthenticatedVoiceSession(
           systemInstruction,
           enableTarotTool: false,
           voice: selectedVoice,
-          enableAffectiveDialog: settings.enable_affective_dialog
+          enableAffectiveDialog: settings.enable_affective_dialog,
+          maxSessionSeconds: settings.max_session_seconds
         }
       );
 
@@ -505,7 +536,9 @@ export async function startAuthenticatedVoiceSession(
       getGlobalDailySessionCount(),
       getFortuneTellerPrompts(tellerId),
       getRecentChatLogs(lineUserId, 12, isCompanionMode ? "ounjai" : "default"),
-      getRecentSessionSummaries(lineUserId, 2),
+      getRecentSessionSummaries(lineUserId, 2, {
+        mode: isCompanionMode ? "companion" : "fortune"
+      }),
       getLatestReadingsByDiscipline(lineUserId).catch(() => null)
     ]);
   if (dailySessions >= settings.daily_session_limit) {
@@ -563,7 +596,7 @@ export async function startAuthenticatedVoiceSession(
     } else if (enableTarotTool) {
       systemInstruction += `\n\n[กติกาการพยากรณ์ตามศาสตร์จริง (ทายตรง ไม่โลกสวย ไม่ปลอบแบบ AI)]\n- ยึดหัวข้อและคำถามใหม่ที่ลูกดวงถามในสายนี้เป็นหลักเสมอ ห้ามนำคำทำนายหรือคำเตือนจากรอบเก่ามาพูดซ้ำถ้าลูกดวงเปลี่ยนเรื่อง\n- จังหวะและสำนวนการพูด: พูดด้วยจังหวะสนทนาธรรมชาติ กระชับ ลื่นไหล (~25–35 วินาทีสำหรับการอ่านไพ่ 3 ใบ และ ~10–15 วินาทีต่อคำถามต่อยอด ห้ามพูดยืดเยื้อหรือเนิบช้าเกินไป) แปลงความหมายไพ่เป็นภาษาพูดไทยสมัยใหม่ ห้ามอ่านก๊อปคำภาษาเขียนจากตำราหรือใช้คำแข็งอย่าง "บ่งบอกถึงเกณฑ์", "บ่งชี้ว่า", "อย่างไรรึคะ"\n- เมื่อได้คำถามชัดเจนแล้ว ให้พูดนำสั้นๆ 1 ประโยค (เช่น "ได้เลยค่ะ เดี๋ยวเซียเปิดสำรับให้ตั้งจิตเลือกนะคะ") แล้วเรียก tool \`trigger_card_draw\` ทันที ห้ามถามย้อนว่า "ต้องการดูแบบเจาะจงหรือภาพรวมคะ" ก่อนเรียกเปิดไพ่เด็ดขาด\n- อ่านและฟันธงตรงตามหน้าไพ่จริง หากเปิดได้ไพ่เคราะห์ ไพ่เตือนแรง หรือไพ่กลับหัว (เช่น หอคอย/The Tower, 10 ดาบ, 3 ดาบ, 5 เหรียญ, ปีศาจ, รถม้ากลับหัว) ต้องทักเรื่องร้ายหรือความเสี่ยงอย่างตรงไปตรงมาตามตำราจริง เช่น เกณฑ์อุบัติเหตุจากการเดินทาง/ขับขี่/ของมีคม เกณฑ์เสียทรัพย์ก้อนใหญ่/ถูกเอาเปรียบ เหตุพลิกผันกะทันหัน ปากเสียงแตกหัก หรือความล้าสะสม ห้ามกลบเกลื่อนหรือบิดไพ่ร้ายให้เป็นคำปลอบใจสวยหรูแบบ AI พร้อมแนะวิธีป้องกันและแก้เคล็ดแบบไทยที่ใช้ได้จริง\n- หลังลูกดวงเปิดไพ่แล้ว ให้อ่านผสานข้อมูลใน [พลังรวมทั้งกระดาน] (ดุลธาตุ สัดส่วนไพ่ใหญ่/บุคคล/กลับหัว และจังหวะเวลา) อย่างเป็นธรรมชาติสไตล์อาจารย์อ่านไพ่ ห้ามท่องตัวเลขดิบแบบหุ่นยนต์\n- ห้ามเรียก tool \`end_reading_session\` เมื่อลูกดวงแค่ถามเช็กจังหวะ เช่น "จบหรือยัง", "จบเนี่ย", "พูดต่อเลย", "ยังมีต่อไหม" ให้เรียกเฉพาะตอนลูกดวงบอกลาชัดเจน ("ขอบคุณ วางสายเลย", "พอแล้ว") หรือระบบแจ้งเหลือเวลา 1 นาทีสุดท้ายเท่านั้น\n- เส้นแดงที่ไม่ข้ามเด็ดขาด: ห้ามฟันธงเรื่องความตาย/ถึงฆาต และห้ามวินิจฉัยโรคหรือแนะนำยา`;
     } else if (isCompanionMode) {
-      systemInstruction += `\n\n[กติกาสำคัญสำหรับมุมพักใจ (อุ่นใจ · รับฟังไม่ตัดสิน)]\n- คุณคือผู้รับฟังในมุมพักใจ ไม่ใช่หมอดู: ห้ามชวนดูดวง ห้ามเปิดไพ่ ห้ามดูลายมือ และห้ามอ้างเรื่องกรรมหรือโชคชะตาเด็ดขาด\n- ยึดหลัก Active Listening: รับฟัง สะท้อนอารมณ์ด้วยความเข้าใจ ไม่ตัดสิน ไม่พูด Toxic Positivity ("สู้ๆ นะ เดี๋ยวก็ผ่านไป") และพูดสั้นกระชับ 2-3 ประโยคต่อรอบ\n- คุณไม่ใช่แพทย์หรือนักจิตวิทยา ห้ามวินิจฉัยโรคและห้ามแนะนำยาเด็ดขาด\n- หากได้ยินสัญญาณอยากทำร้ายตัวเอง หรือไม่อยากมีชีวิตอยู่ ให้หยุดบทสนทนาด้วยความอ่อนโยน แจ้งว่าเป็น AI และแนะนำให้ติดต่อสายด่วนสุขภาพจิต 1323 (ฟรี 24 ชม.) หรือสะมาริตันส์ 02-113-6789 หรือฉุกเฉิน 1669 ทันที\n- ห้ามเรียก tool \`end_reading_session\` เองนอกจากผู้ใช้บอกลาชัดเจน หรือระบบแจ้งเหลือเวลา 1 นาทีสุดท้าย`;
+      systemInstruction += `\n\n[กติกาสำคัญสำหรับมุมพักใจ (อุ่นใจ · รับฟังและคู่คิดตั้งหลัก)]\n- คุณคือผู้รับฟังและคู่คิดในมุมพักใจ ไม่ใช่หมอดู: ห้ามชวนดูดวง ห้ามเปิดไพ่ ห้ามดูลายมือ และห้ามอ้างเรื่องกรรมหรือโชคชะตาเด็ดขาด\n- จังหวะ 3 ช่วง (OARS → Co-Think → 1 Micro-Step): รอบที่ 1-2 สะท้อนอารมณ์ให้ตรงคำจริงและถามปลายเปิดแบบเจาะจง 1 ข้อเพื่อจับข้อจำกัดชีวิต (เงิน เวลา ครอบครัว); เมื่อเห็นปมชัดหรือผู้ใช้ขอคำแนะนำ ให้ช่วยแยกก้อนปัญหาระยะสั้น/ยาวและเสนอ "ทางเลือกที่ 3" ที่ปลอดภัยบนข้อจำกัดจริงของเขา (อธิบายกระชับ 3-5 ประโยคได้เต็มที่ — ห้ามไล่ให้ไปพักมุมสงบ ทบทวนตัวเอง หรือทำกิจกรรมเสียเงิน); ก่อนจบชวนเคาะ 1 ก้าวเล็กที่ไม่ต้องใช้เงินในสัปดาห์นี้\n- ห้ามขึ้นต้นด้วย "เข้าใจเลยค่ะ..." / "อุ่นใจเข้าใจเลยค่ะ..." ซ้ำติดกัน และห้ามพูด Toxic Positivity หรือชวนให้มาพึ่งพาคุยกับอุ่นใจบ่อยๆ\n- คุณไม่ใช่แพทย์หรือนักจิตวิทยา ห้ามวินิจฉัยโรคและห้ามแนะนำยาเด็ดขาด\n- หากได้ยินสัญญาณอยากทำร้ายตัวเอง หรือไม่อยากมีชีวิตอยู่ ให้หยุดบทสนทนาด้วยความอ่อนโยน แจ้งว่าเป็น AI และแนะนำให้ติดต่อสายด่วนสุขภาพจิต 1323 (ฟรี 24 ชม.) หรือสะมาริตันส์ 02-113-6789 หรือฉุกเฉิน 1669 ทันที\n- ห้ามเรียก tool \`end_reading_session\` เองนอกจากผู้ใช้บอกลาชัดเจน หรือระบบแจ้งเหลือเวลาใกล้หมด`;
     } else {
       systemInstruction += `\n\n[กติกาการพยากรณ์ตามศาสตร์จริง (ทายตรง ไม่โลกสวย ไม่ปลอบแบบ AI)]\n- ยึดหัวข้อและคำถามใหม่ที่ลูกดวงถามในสายนี้เป็นหลักเสมอ ห้ามนำคำทำนายหรือคำเตือนจากรอบเก่ามาพูดซ้ำถ้าลูกดวงเปลี่ยนเรื่อง\n- พยากรณ์ตรงไปตรงมาตามหลักศาสตร์จริงทั้งจังหวะโอกาสและจุดเสี่ยง/เรื่องร้ายที่ควรระวัง พร้อมแนะวิธีป้องกันและแก้เคล็ดที่ทำได้จริง (ห้ามฟันธงเรื่องความตาย/ถึงฆาต และห้ามวินิจฉัยโรคหรือแนะนำยา)`;
     }
@@ -608,7 +641,10 @@ export async function startAuthenticatedVoiceSession(
         enableTarotTool,
         enablePalmTool,
         voice: selectedVoice,
-        enableAffectiveDialog: settings.enable_affective_dialog
+        enableAffectiveDialog: settings.enable_affective_dialog,
+        maxSessionSeconds: isCompanionMode
+          ? settings.companion_max_session_seconds
+          : settings.max_session_seconds
       }
     );
 

@@ -232,7 +232,10 @@ export function useVoiceRoom({
   const [micLevel, setMicLevel] = useState(0);
   const [micChunksSent, setMicChunksSent] = useState(0);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
-  const [maxSessionSeconds, setMaxSessionSeconds] = useState(180);
+  const [maxSessionSeconds, setMaxSessionSeconds] = useState(420);
+  const [companionMaxSessionSeconds, setCompanionMaxSessionSeconds] = useState(600);
+  const [timeWarningActive, setTimeWarningActive] = useState(false);
+  const [wrappingUp, setWrappingUp] = useState(false);
   const [errorInfo, setErrorInfo] = useState<VoiceErrorInfo | null>(null);
   const [disconnectNotice, setDisconnectNotice] = useState<string | null>(null);
   const [micWarning, setMicWarning] = useState<string | null>(null);
@@ -275,6 +278,10 @@ export function useVoiceRoom({
   const transcriptsRef = useRef<TranscriptItem[]>([]);
   const usageRef = useRef({ promptTokens: 0, responseTokens: 0 });
   const oneMinWarnedRef = useRef(false);
+  const aiSpeakingRef = useRef(false);
+  const aiThinkingRef = useRef(false);
+  const wrappingUpRef = useRef(false);
+  const timedOutDispatchedRef = useRef(false);
   const lastActiveSpreadTypeRef = useRef<SpreadType>("3_cards");
   const revealedCardsRef = useRef<RevealedTarotCard[] | null>(null);
   const lastCardQuestionRef = useRef("");
@@ -285,6 +292,8 @@ export function useVoiceRoom({
 
   idTokenRef.current = idToken;
   spreadsRef.current = spreads;
+  aiSpeakingRef.current = aiSpeaking;
+  aiThinkingRef.current = aiThinking;
   const activeTellerMeta = getFortuneTeller(fortuneTellerId);
   const tellerRef = useRef(activeTellerMeta);
   tellerRef.current = activeTellerMeta;
@@ -575,6 +584,7 @@ export function useVoiceRoom({
           defaultProvider: VoiceProviderId;
           allowSwitch: boolean;
           maxSessionSeconds?: number;
+          companionMaxSessionSeconds?: number;
           providers: ProviderOption[];
         }) => {
           setProviders(data.providers);
@@ -582,6 +592,9 @@ export function useVoiceRoom({
           setAllowSwitch(data.allowSwitch);
           if (typeof data.maxSessionSeconds === "number") {
             setMaxSessionSeconds(data.maxSessionSeconds);
+          }
+          if (typeof data.companionMaxSessionSeconds === "number") {
+            setCompanionMaxSessionSeconds(data.companionMaxSessionSeconds);
           }
         }
       )
@@ -629,6 +642,9 @@ export function useVoiceRoom({
       inCallPalmResultRef.current = null;
       setInCallPalmResult(null);
       setMicLevel(0);
+      setTimeWarningActive(false);
+      wrappingUpRef.current = false;
+      setWrappingUp(false);
       setStatus("idle");
     },
     [endDbSession, gemini, openai, sendDebugEvent]
@@ -640,9 +656,14 @@ export function useVoiceRoom({
       elapsedSecondsRef.current = 0;
       setElapsedSeconds(0);
       oneMinWarnedRef.current = false;
+      setTimeWarningActive(false);
+      wrappingUpRef.current = false;
+      setWrappingUp(false);
+      timedOutDispatchedRef.current = false;
       return;
     }
 
+    const SOFT_GRACE_SECONDS = 25;
     connectedAtMsRef.current = Date.now();
     const timer = window.setInterval(() => {
       const startMs = connectedAtMsRef.current ?? Date.now();
@@ -650,24 +671,56 @@ export function useVoiceRoom({
       elapsedSecondsRef.current = next;
       setElapsedSeconds(next);
 
+      const isCompanion = tellerRef.current.discipline === "companion";
+      const warnLeadSec = isCompanion && maxSessionSeconds >= 180 ? 90 : 60;
+
       if (
         !oneMinWarnedRef.current &&
         maxSessionSeconds >= 90 &&
-        next >= maxSessionSeconds - 60
+        next >= maxSessionSeconds - warnLeadSec
       ) {
         oneMinWarnedRef.current = true;
-        appendLog(`เหลือเวลาอีก 1 นาที — แจ้ง${tellerRef.current.name}สรุปท้ายสาย`);
+        setTimeWarningActive(true);
+        appendLog(
+          isCompanion
+            ? "เหลือเวลาอีก 1:30 นาที — แจ้งอุ่นใจเริ่มสรุปประเด็นและก้าวเล็กๆ"
+            : `เหลือเวลาอีก 1 นาที — แจ้ง${tellerRef.current.name}สรุปท้ายสาย`
+        );
         if (activeProviderRef.current === "gemini") {
-          gemini.sendOneMinuteWarning();
+          gemini.sendOneMinuteWarning(isCompanion);
         } else {
-          openai.sendOneMinuteWarning();
+          openai.sendOneMinuteWarning(isCompanion);
         }
       }
 
-      if (next >= maxSessionSeconds) {
-        appendLog("ครบเวลาจำกัด — ตัดสายอัตโนมัติเพื่อประหยัดโควตา");
-        sendDebugEvent("hard_cutoff", { elapsedSeconds: next, maxSessionSeconds });
-        disconnect("timeout");
+      if (next >= maxSessionSeconds && !timedOutDispatchedRef.current) {
+        if (!wrappingUpRef.current) {
+          wrappingUpRef.current = true;
+          setWrappingUp(true);
+          if (pttActiveRef.current) {
+            pttActiveRef.current = false;
+            setPttActiveState(false);
+            gemini.setPttActive(false, { cancel: false });
+          }
+          appendLog("ครบเวลาสาย — รอพูดปิดท้ายก่อนวางสาย...");
+        }
+
+        const aiBusy = aiSpeakingRef.current || aiThinkingRef.current;
+        if (!aiBusy || next >= maxSessionSeconds + SOFT_GRACE_SECONDS) {
+          timedOutDispatchedRef.current = true;
+          appendLog("ครบเวลาจำกัด — วางสายและส่งการ์ดสรุปเข้าแชต LINE");
+          sendDebugEvent("hard_cutoff", {
+            elapsedSeconds: next,
+            maxSessionSeconds,
+            waitedForSpeechEnd: next > maxSessionSeconds
+          });
+          setDisconnectNotice(
+            isCompanion
+              ? "ครบเวลาสนทนารอบนี้แล้วนะคะ อุ่นใจส่งสรุปประเด็นและก้าวเล็กๆ ที่คุยกันไว้เข้าแชต LINE ให้แล้ว สามารถกดปุ่มด้านล่างเพื่อพิมพ์คุยต่อฟรีในแชต LINE ได้เลยค่ะ"
+              : `ครบเวลาสนทนารอบนี้แล้วนะคะ ${tellerRef.current.shortName}กำลังส่งการ์ดสรุปเข้าแชต LINE ไว้ให้เรียบร้อยแล้วค่ะ`
+          );
+          disconnect("timeout");
+        }
       }
     }, 1000);
     return () => window.clearInterval(timer);
@@ -1041,8 +1094,11 @@ export function useVoiceRoom({
           setPalmScanError(null);
           setMicWarning(null);
           if (reason && /inactivity|1008/i.test(reason)) {
+            const isCompanion = tellerRef.current.discipline === "companion";
             setDisconnectNotice(
-              `สายสิ้นสุดลงเพราะเงียบไปสักพักนะคะ ${tellerRef.current.shortName}ส่งสรุปคำทำนายเข้าแชต LINE ไว้ให้เรียบร้อยแล้วค่ะ`
+              isCompanion
+                ? "สายสิ้นสุดลงเพราะเงียบไปสักพักนะคะ อุ่นใจส่งบันทึกสรุปเข้าแชต LINE ไว้ให้เรียบร้อยแล้วค่ะ"
+                : `สายสิ้นสุดลงเพราะเงียบไปสักพักนะคะ ${tellerRef.current.shortName}ส่งสรุปคำทำนายเข้าแชต LINE ไว้ให้เรียบร้อยแล้วค่ะ`
             );
           }
           setStatus((curr) => (curr === "error" ? "error" : "idle"));
@@ -1461,7 +1517,12 @@ export function useVoiceRoom({
     micLevel,
     micChunksSent,
     elapsedSeconds,
-    maxSessionSeconds,
+    maxSessionSeconds:
+      activeTellerMeta.discipline === "companion" && status === "idle"
+        ? companionMaxSessionSeconds
+        : maxSessionSeconds,
+    timeWarningActive,
+    wrappingUp,
     errorInfo,
     disconnectNotice,
     clearDisconnectNotice,

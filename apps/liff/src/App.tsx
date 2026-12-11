@@ -759,7 +759,13 @@ export function App() {
 
           {room.status === "connected" ? (
             <div className="flex shrink-0 items-center gap-1.5">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#6EC29C]/40 bg-[#140E20] px-2.5 py-1 text-xs font-medium text-[#6EC29C] tabular-nums">
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium tabular-nums transition-colors ${
+                  room.timeWarningActive || room.wrappingUp
+                    ? "border-[#F5B971]/65 bg-[#241A12] text-[#F5B971]"
+                    : "border-[#6EC29C]/40 bg-[#140E20] text-[#6EC29C]"
+                }`}
+              >
                 <Radio className="h-3 w-3 animate-pulse" />
                 {formatDuration(room.elapsedSeconds)} / {formatDuration(room.maxSessionSeconds)}
               </span>
@@ -1290,6 +1296,20 @@ export function App() {
                 : "flex flex-1 flex-col pb-4"
             }
           >
+            {isVoiceCallActive &&
+              room.status === "connected" &&
+              (room.timeWarningActive || room.wrappingUp) && (
+                <div className="mt-2 flex shrink-0 items-center gap-2 rounded-xl border border-[#F5B971]/45 bg-[#241A12]/95 px-3 py-2 text-[11px] leading-snug text-[#F5B971]">
+                  <Clock className="h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    {room.wrappingUp
+                      ? `ครบเวลาแล้ว · กำลังรอ${activeTeller.shortName}พูดปิดท้ายและบันทึกสรุปให้...`
+                      : activeTeller.discipline === "companion"
+                        ? `เหลือเวลา ${formatDuration(Math.max(0, room.maxSessionSeconds - room.elapsedSeconds))} · อุ่นใจกำลังสรุปประเด็น (พิมพ์คุยต่อฟรีในแชต LINE ได้เสมอ)`
+                        : `เหลือเวลา ${formatDuration(Math.max(0, room.maxSessionSeconds - room.elapsedSeconds))} · ${activeTeller.shortName}กำลังสรุปปิดท้ายให้ค่ะ`}
+                  </span>
+                </div>
+              )}
             {room.status === "idle" && !isTarotOrPalmBoardActive && room.lastEndedSessionId ? (
               /* Focused Dedicated Post-Call Summary Screen */
               <div className="space-y-4 pt-1 pb-6">
@@ -1959,7 +1979,8 @@ export function App() {
             <footer className="z-10 -mx-4 shrink-0 border-t border-[#2E2245] bg-[#0B0712] px-4 pt-2.5 pb-[max(0.85rem,env(safe-area-inset-bottom))] shadow-[0_-10px_28px_rgba(0,0,0,0.72)]">
               {room.status === "connected" ? (
                 <HoldToSpeakButton
-                  disabled={false}
+                  disabled={room.wrappingUp}
+                  disabledLabel="กำลังรอสรุปปิดท้ายก่อนวางสาย..."
                   pttActive={room.pttActive}
                   micLevel={room.micLevel}
                   aiSpeaking={room.aiSpeaking}

@@ -37,6 +37,7 @@ export interface VoiceSessionOptions {
   enablePalmTool?: boolean;
   voice?: string;
   enableAffectiveDialog?: boolean;
+  maxSessionSeconds?: number;
 }
 
 export interface ProviderInfo {
@@ -91,6 +92,7 @@ export async function getAvailableProviders(): Promise<{
   defaultProvider: VoiceProviderId;
   allowSwitch: boolean;
   maxSessionSeconds: number;
+  companionMaxSessionSeconds: number;
   providers: ProviderInfo[];
 }> {
   const settings = await getAppSettings();
@@ -102,6 +104,7 @@ export async function getAvailableProviders(): Promise<{
     defaultProvider: env.VOICE_PROVIDER,
     allowSwitch: env.ALLOW_VOICE_PROVIDER_SWITCH,
     maxSessionSeconds: settings.max_session_seconds || env.BETA_MAX_SESSION_SECONDS,
+    companionMaxSessionSeconds: settings.companion_max_session_seconds || 600,
     providers: [
       {
         id: "gemini",
@@ -271,17 +274,24 @@ export async function createGeminiLiveSession(
     httpOptions: { apiVersion: "v1alpha" }
   });
 
+  const settings =
+    options?.voice !== undefined &&
+    options?.enableAffectiveDialog !== undefined &&
+    options?.maxSessionSeconds !== undefined
+      ? null
+      : await getAppSettings();
+  const effectiveMaxSeconds =
+    options?.maxSessionSeconds ??
+    settings?.max_session_seconds ??
+    env.BETA_MAX_SESSION_SECONDS;
+
   const now = Date.now();
   const expireTime = new Date(
-    now + (env.BETA_MAX_SESSION_SECONDS + 30) * 1000
+    now + (effectiveMaxSeconds + 60) * 1000
   ).toISOString();
   const newSessionExpireTime = new Date(now + 60 * 1000).toISOString();
   const model = normalizeGeminiModel(env.GEMINI_LIVE_MODEL);
   const instructionText = options?.systemInstruction ?? MAE_MOR_PAN_VOICE_PROMPT;
-  const settings =
-    options?.voice !== undefined && options?.enableAffectiveDialog !== undefined
-      ? null
-      : await getAppSettings();
   const candidateVoice = options?.voice ?? settings?.gemini_voice ?? "Sulafat";
   const voiceName = ALLOWED_GEMINI_VOICES.has(candidateVoice)
     ? candidateVoice
@@ -354,7 +364,7 @@ export async function createGeminiLiveSession(
       voice: voiceName,
       wsUrl:
         "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained",
-      maxSessionSeconds: env.BETA_MAX_SESSION_SECONDS
+      maxSessionSeconds: effectiveMaxSeconds
     };
   } catch (error) {
     if (error instanceof VoiceUpstreamError) throw error;
@@ -374,6 +384,10 @@ export async function createOpenAIRealtimeSession(
   }
 
   const instructionText = options?.systemInstruction ?? MAE_MOR_PAN_VOICE_PROMPT;
+  const effectiveMaxSeconds =
+    options?.maxSessionSeconds ??
+    (await getAppSettings()).max_session_seconds ??
+    env.BETA_MAX_SESSION_SECONDS;
 
   const openAITools = buildOpenAIToolsForOptions(options);
   let response: Response;
@@ -387,7 +401,7 @@ export async function createOpenAIRealtimeSession(
       body: JSON.stringify({
         expires_after: {
           anchor: "created_at",
-          seconds: Math.min(600, env.BETA_MAX_SESSION_SECONDS + 30)
+          seconds: Math.min(600, effectiveMaxSeconds + 60)
         },
         session: {
           type: "realtime",
@@ -430,7 +444,7 @@ export async function createOpenAIRealtimeSession(
     model: env.OPENAI_REALTIME_MODEL,
     voice: env.OPENAI_REALTIME_VOICE,
     webrtcUrl: "https://api.openai.com/v1/realtime/calls",
-    maxSessionSeconds: env.BETA_MAX_SESSION_SECONDS
+    maxSessionSeconds: effectiveMaxSeconds
   };
 }
 

@@ -1311,8 +1311,8 @@ function buildImmediateSessionFeedbackBox(
     options: isCompanion
       ? [
           {
-            label: "สบายใจขึ้นมาก",
-            displayText: "คุยกับอุ่นใจแล้วสบายใจขึ้นมากค่ะ",
+            label: "ใจเบาขึ้น",
+            displayText: "คุยกับอุ่นใจแล้วใจเบาขึ้นค่ะ",
             value: "positive"
           },
           { label: "พอใช้ได้", displayText: "พอใช้ได้ค่ะ", value: "neutral" },
@@ -1531,7 +1531,9 @@ export function buildSessionSummaryFlexMessage(
       contents: [
         {
           type: "text",
-          text: isCompanion ? "กำลังใจจากอุ่นใจ" : `คำแนะนำจาก${tellerName}`,
+          text: isCompanion
+            ? "ก้าวเล็กๆ & กำลังใจจากอุ่นใจ"
+            : `คำแนะนำจาก${tellerName}`,
           size: "xxs",
           weight: "bold",
           color: isCompanion ? "#6EC29C" : "#ECD29E"

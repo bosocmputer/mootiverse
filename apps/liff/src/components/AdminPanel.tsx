@@ -33,6 +33,7 @@ interface AppSettings {
   daily_session_limit: number;
   global_daily_session_limit: number;
   max_session_seconds: number;
+  companion_max_session_seconds?: number;
   gemini_voice: string;
   enable_affective_dialog: boolean;
   enable_daily_horoscope_push: boolean;
@@ -347,6 +348,8 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
   const [draftSessionLimit, setDraftSessionLimit] = useState(2);
   const [draftGlobalLimit, setDraftGlobalLimit] = useState(50);
   const [draftChatLimit, setDraftChatLimit] = useState(30);
+  const [draftMaxMinutes, setDraftMaxMinutes] = useState(7);
+  const [draftCompanionMaxMinutes, setDraftCompanionMaxMinutes] = useState(10);
   const [testingDaily, setTestingDaily] = useState(false);
   const [cleaningPalmStorage, setCleaningPalmStorage] = useState(false);
   const [compactingAllMemory, setCompactingAllMemory] = useState(false);
@@ -491,6 +494,15 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
       setDraftSessionLimit(body.settings.daily_session_limit);
       setDraftGlobalLimit(body.settings.global_daily_session_limit ?? 50);
       setDraftChatLimit(body.settings.daily_chat_limit);
+      setDraftMaxMinutes(
+        Math.max(1, Math.round((body.settings.max_session_seconds || 420) / 60))
+      );
+      setDraftCompanionMaxMinutes(
+        Math.max(
+          1,
+          Math.round((body.settings.companion_max_session_seconds ?? 600) / 60)
+        )
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -528,6 +540,15 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
       setDraftSessionLimit(body.settings.daily_session_limit);
       setDraftGlobalLimit(body.settings.global_daily_session_limit ?? 50);
       setDraftChatLimit(body.settings.daily_chat_limit);
+      setDraftMaxMinutes(
+        Math.max(1, Math.round((body.settings.max_session_seconds || 420) / 60))
+      );
+      setDraftCompanionMaxMinutes(
+        Math.max(
+          1,
+          Math.round((body.settings.companion_max_session_seconds ?? 600) / 60)
+        )
+      );
       setNotice(successMsg);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -878,10 +899,23 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
   const sessionLimit = data?.settings.daily_session_limit ?? draftSessionLimit;
   const globalLimit = data?.settings.global_daily_session_limit ?? draftGlobalLimit;
   const chatLimit = data?.settings.daily_chat_limit ?? draftChatLimit;
+  const maxMinutes = Math.max(
+    1,
+    Math.round((data?.settings.max_session_seconds ?? draftMaxMinutes * 60) / 60)
+  );
+  const companionMaxMinutes = Math.max(
+    1,
+    Math.round(
+      (data?.settings.companion_max_session_seconds ??
+        draftCompanionMaxMinutes * 60) / 60
+    )
+  );
   const quotaChanged =
     draftSessionLimit !== sessionLimit ||
     draftGlobalLimit !== globalLimit ||
-    draftChatLimit !== chatLimit;
+    draftChatLimit !== chatLimit ||
+    draftMaxMinutes !== maxMinutes ||
+    draftCompanionMaxMinutes !== companionMaxMinutes;
 
   const globalUsed = data?.stats.globalSessionsToday ?? data?.stats.sessionsToday ?? 0;
   const globalPct = globalLimit > 0 ? Math.min(100, Math.round((globalUsed / globalLimit) * 100)) : 0;
@@ -2010,6 +2044,70 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
               </div>
             </div>
 
+            {/* Voice Call Duration Caps (Fortune Telling vs Ounjai) */}
+            <div className="mt-2.5 grid grid-cols-2 gap-3">
+              <div className="rounded-xl bg-[#0B0712] p-3">
+                <div className="text-[11px] text-[#B0A2C6]">
+                  เวลาโทรสูงสุด · ดูดวง (นาที)
+                </div>
+                <div className="mt-2 flex items-center justify-between">
+                  <button
+                    type="button"
+                    disabled={savingSettings || draftMaxMinutes <= 3}
+                    onClick={() => setDraftMaxMinutes((v) => Math.max(3, v - 1))}
+                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#2E2245] bg-[#1E1530] text-sm font-semibold text-[#F5F0FA] disabled:opacity-40"
+                  >
+                    -
+                  </button>
+                  <span className="font-display text-base font-semibold text-[#F5F0FA] tabular-nums">
+                    {draftMaxMinutes}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={savingSettings || draftMaxMinutes >= 15}
+                    onClick={() => setDraftMaxMinutes((v) => Math.min(15, v + 1))}
+                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#2E2245] bg-[#1E1530] text-sm font-semibold text-[#F5F0FA] disabled:opacity-40"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-[#0B0712] p-3">
+                <div className="text-[11px] text-[#9EE3C4]">
+                  เวลาโทรสูงสุด · อุ่นใจ (นาที)
+                </div>
+                <div className="mt-2 flex items-center justify-between">
+                  <button
+                    type="button"
+                    disabled={savingSettings || draftCompanionMaxMinutes <= 3}
+                    onClick={() =>
+                      setDraftCompanionMaxMinutes((v) => Math.max(3, v - 1))
+                    }
+                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#2E2245] bg-[#1E1530] text-sm font-semibold text-[#F5F0FA] disabled:opacity-40"
+                  >
+                    -
+                  </button>
+                  <span className="font-display text-base font-semibold text-[#6EC29C] tabular-nums">
+                    {draftCompanionMaxMinutes}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={savingSettings || draftCompanionMaxMinutes >= 15}
+                    onClick={() =>
+                      setDraftCompanionMaxMinutes((v) => Math.min(15, v + 1))
+                    }
+                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#2E2245] bg-[#1E1530] text-sm font-semibold text-[#F5F0FA] disabled:opacity-40"
+                  >
+                    +
+                  </button>
+                </div>
+                <div className="mt-1 text-[10px] text-[#8E80A8]">
+                  แนะนำ 10 นาที (~15 บ./สาย)
+                </div>
+              </div>
+            </div>
+
             {quotaChanged && (
               <button
                 type="button"
@@ -2019,9 +2117,11 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
                     {
                       daily_session_limit: draftSessionLimit,
                       global_daily_session_limit: draftGlobalLimit,
-                      daily_chat_limit: draftChatLimit
+                      daily_chat_limit: draftChatLimit,
+                      max_session_seconds: draftMaxMinutes * 60,
+                      companion_max_session_seconds: draftCompanionMaxMinutes * 60
                     },
-                    `บันทึกโควตาใหม่ (${draftSessionLimit} รอบ/คน, เพดานรวม ${draftGlobalLimit} รอบ/วัน, ${draftChatLimit} ข้อความ/วัน) แล้ว`
+                    `บันทึกโควตาและเวลาโทร (${draftSessionLimit} รอบ/คน, ดูดวง ${draftMaxMinutes} นาที, อุ่นใจ ${draftCompanionMaxMinutes} นาที) แล้ว`
                   )
                 }
                 className="mt-3 w-full rounded-xl bg-[#D4AF6A] py-2 text-xs font-semibold text-[#0B0712] transition hover:bg-[#ECD29E] disabled:opacity-50"

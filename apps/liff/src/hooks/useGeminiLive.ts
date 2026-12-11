@@ -676,9 +676,13 @@ export function useGeminiLive() {
     [resumeAudioContext]
   );
 
-  const sendOneMinuteWarning = useCallback(() => {
+  const sendOneMinuteWarning = useCallback((isCompanion = false) => {
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
+
+    const warningText = isCompanion
+      ? "[ระบบ: เหลือเวลาคุยในสายนี้อีกประมาณ 1 นาทีครึ่ง กรุณาแจ้งผู้ใช้ด้วยน้ำเสียงนุ่มนวลว่าเวลาสายนี้ใกล้หมดแล้ว จากนั้นช่วยสรุปประเด็นหลักที่คุยกันพร้อม 1 ก้าวเล็กๆ ที่ทำได้จริง และบอกอย่างอบอุ่นว่าสามารถพิมพ์คุยต่อกับอุ่นใจฟรีในแชต LINE ได้เสมอ ห้ามอ่านข้อความในวงเล็บออกเสียงและห้ามพูดเรื่องดูดวงหรือคำทำนาย]"
+      : "[ระบบ: เหลือเวลาคุยอีก 1 นาทีสุดท้าย กรุณาสรุปคำทำนายและให้กำลังใจปิดท้ายอย่างอบอุ่น ห้ามอ่านข้อความในวงเล็บออกเสียง]";
 
     ws.send(
       JSON.stringify({
@@ -688,7 +692,7 @@ export function useGeminiLive() {
               role: "user",
               parts: [
                 {
-                  text: "[ระบบ: เหลือเวลาคุยอีก 1 นาทีสุดท้าย กรุณาสรุปคำทำนายและให้กำลังใจปิดท้ายอย่างอบอุ่น ห้ามอ่านข้อความในวงเล็บออกเสียง]"
+                  text: warningText
                 }
               ]
             }
@@ -697,7 +701,7 @@ export function useGeminiLive() {
         }
       })
     );
-    callbacksRef.current?.onTelemetry?.("one_minute_warning_sent");
+    callbacksRef.current?.onTelemetry?.("one_minute_warning_sent", { isCompanion });
   }, []);
 
   const connect = useCallback(

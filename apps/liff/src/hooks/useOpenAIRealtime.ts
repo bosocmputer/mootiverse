@@ -101,9 +101,12 @@ export function useOpenAIRealtime() {
     [setMuted]
   );
 
-  const sendOneMinuteWarning = useCallback(() => {
+  const sendOneMinuteWarning = useCallback((isCompanion = false) => {
     const dc = dcRef.current;
     if (!dc || dc.readyState !== "open") return;
+    const warningText = isCompanion
+      ? "[ระบบแจ้งเตือน: เหลือเวลาคุยในสายนี้อีกประมาณ 1 นาทีครึ่ง กรุณาแจ้งผู้ใช้ด้วยน้ำเสียงนุ่มนวลว่าเวลาสายนี้ใกล้หมดแล้ว จากนั้นช่วยสรุปประเด็นหลักที่คุยกันพร้อม 1 ก้าวเล็กๆ ที่ทำได้จริง และบอกว่าพิมพ์คุยต่อกับอุ่นใจฟรีในแชต LINE ได้เสมอ ห้ามพูดเรื่องดูดวงหรือคำทำนาย]"
+      : "[ระบบแจ้งเตือน: เหลือเวลาคุยอีก 1 นาทีสุดท้าย กรุณาสรุปคำทำนายและให้กำลังใจปิดท้ายอย่างอบอุ่น]";
     dc.send(
       JSON.stringify({
         type: "conversation.item.create",
@@ -113,7 +116,7 @@ export function useOpenAIRealtime() {
           content: [
             {
               type: "input_text",
-              text: "[ระบบแจ้งเตือน: เหลือเวลาคุยอีก 1 นาทีสุดท้าย กรุณาสรุปคำทำนายและให้กำลังใจปิดท้ายอย่างอบอุ่น]"
+              text: warningText
             }
           ]
         }

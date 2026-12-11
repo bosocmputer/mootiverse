@@ -225,6 +225,8 @@ async function main(): Promise<void> {
   assert.ok(compSummaryStr.includes("กำลังใจจากอุ่นใจ"), "Expected companion advice box title");
   assert.ok(compSummaryStr.includes("1323"), "Expected 1323 hotline CTA in companion summary");
   assert.ok(compSummaryStr.includes("เปิดมุมพักใจ"), "Expected continue-in-LINE action in companion summary");
+  assert.ok(compSummaryStr.includes("ใจเบาขึ้น"), "Expected non-truncated feedback label in companion summary");
+  assert.equal(compSummaryStr.includes("สบายใจขึ้นมาก"), false, "Expected old truncated label removed");
   assert.equal(compSummaryStr.includes("ภาพรวมคำทำนาย"), false, "Companion summary must not say ภาพรวมคำทำนาย");
   assert.equal(compSummaryStr.includes("ตามหลักทาโร่"), false, "Companion summary must not say ตามหลักทาโร่");
   assert.equal(compSummaryStr.includes("เปิดไพ่รอบใหม่"), false, "Companion summary must not have เปิดไพ่รอบใหม่ button");
@@ -501,6 +503,29 @@ async function main(): Promise<void> {
     "Expected deduplication to keep the richer event title"
   );
   console.log("[verify:companion] 12. Same-day upcoming event deduplication: PASS");
+
+  // 13. Ounjai v3 counseling + separate 10-min duration (Migration 019)
+  const migration019Path = path.resolve(
+    process.cwd(),
+    "../../supabase/migrations/019_ounjai_v3_and_duration.sql"
+  );
+  const migration019Sql = fs.readFileSync(migration019Path, "utf8");
+  for (const requiredToken of [
+    "companion_max_session_seconds",
+    "ทางเลือกที่ 3",
+    "ก้าวเล็ก",
+    "{{recent_sessions_summary}}",
+    "Anti-Dependency",
+    "1323",
+    'แทนตัวเองว่า "อุ่นใจ" เสมอ'
+  ]) {
+    assert.ok(
+      migration019Sql.includes(requiredToken),
+      `Expected ${requiredToken} in migration 019`
+    );
+  }
+  assert.equal(migration019Sql.includes("พี่สาว"), false, "Migration 019 must not contain พี่สาว");
+  console.log("[verify:companion] 13. Migration 019 Ounjai v3 & companion duration: PASS");
 
   console.log("COMPANION_AND_CRISIS_TESTS_PASSED");
 }

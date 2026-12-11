@@ -20,6 +20,7 @@ export interface AppSettings {
   daily_session_limit: number;
   global_daily_session_limit: number;
   max_session_seconds: number;
+  companion_max_session_seconds: number;
   gemini_voice: string;
   enable_affective_dialog: boolean;
   enable_daily_horoscope_push: boolean;
@@ -177,6 +178,7 @@ function envDefaultSettings(): AppSettings {
     daily_session_limit: env.BETA_DAILY_SESSION_LIMIT,
     global_daily_session_limit: 50,
     max_session_seconds: env.BETA_MAX_SESSION_SECONDS,
+    companion_max_session_seconds: 600,
     gemini_voice: "Sulafat",
     enable_affective_dialog: true,
     enable_daily_horoscope_push: true,
@@ -195,23 +197,51 @@ export async function getAppSettings(): Promise<AppSettings> {
 
   try {
     const pool = getPool();
-    const res = await pool.query<AppSettings>(
-      `select
-         auto_allow_new_users,
-         daily_chat_limit,
-         daily_session_limit,
-         coalesce(global_daily_session_limit, 50) as global_daily_session_limit,
-         max_session_seconds,
-         coalesce(nullif(trim(gemini_voice), ''), 'Sulafat') as gemini_voice,
-         coalesce(enable_affective_dialog, true) as enable_affective_dialog,
-         coalesce(enable_daily_horoscope_push, true) as enable_daily_horoscope_push,
-         coalesce(enable_followup_push, true) as enable_followup_push,
-         coalesce(enable_birthday_push, true) as enable_birthday_push,
-         coalesce(enable_memory_compaction, true) as enable_memory_compaction,
-         coalesce(enable_feedback_learning, true) as enable_feedback_learning
-       from public.app_settings
-       where id = 1`
-    );
+    let res;
+    try {
+      res = await pool.query<AppSettings>(
+        `select
+           auto_allow_new_users,
+           daily_chat_limit,
+           daily_session_limit,
+           coalesce(global_daily_session_limit, 50) as global_daily_session_limit,
+           max_session_seconds,
+           coalesce(companion_max_session_seconds, 600) as companion_max_session_seconds,
+           coalesce(nullif(trim(gemini_voice), ''), 'Sulafat') as gemini_voice,
+           coalesce(enable_affective_dialog, true) as enable_affective_dialog,
+           coalesce(enable_daily_horoscope_push, true) as enable_daily_horoscope_push,
+           coalesce(enable_followup_push, true) as enable_followup_push,
+           coalesce(enable_birthday_push, true) as enable_birthday_push,
+           coalesce(enable_memory_compaction, true) as enable_memory_compaction,
+           coalesce(enable_feedback_learning, true) as enable_feedback_learning
+         from public.app_settings
+         where id = 1`
+      );
+    } catch (colErr) {
+      const pgCode = (colErr as { code?: string })?.code;
+      if (pgCode !== "42703") throw colErr;
+      const fallbackRes = await pool.query<AppSettings>(
+        `select
+           auto_allow_new_users,
+           daily_chat_limit,
+           daily_session_limit,
+           coalesce(global_daily_session_limit, 50) as global_daily_session_limit,
+           max_session_seconds,
+           coalesce(nullif(trim(gemini_voice), ''), 'Sulafat') as gemini_voice,
+           coalesce(enable_affective_dialog, true) as enable_affective_dialog,
+           coalesce(enable_daily_horoscope_push, true) as enable_daily_horoscope_push,
+           coalesce(enable_followup_push, true) as enable_followup_push,
+           coalesce(enable_birthday_push, true) as enable_birthday_push,
+           coalesce(enable_memory_compaction, true) as enable_memory_compaction,
+           coalesce(enable_feedback_learning, true) as enable_feedback_learning
+         from public.app_settings
+         where id = 1`
+      );
+      const baseRow = fallbackRes.rows[0];
+      res = {
+        rows: baseRow ? [{ ...baseRow, companion_max_session_seconds: 600 }] : []
+      };
+    }
     const row = res.rows[0] ?? envDefaultSettings();
     cachedSettings = {
       value: row,
@@ -238,6 +268,7 @@ export async function updateAppSettings(
        daily_chat_limit = coalesce($2, daily_chat_limit),
        daily_session_limit = coalesce($3, daily_session_limit),
        max_session_seconds = coalesce($4, max_session_seconds),
+       companion_max_session_seconds = coalesce($13, companion_max_session_seconds),
        gemini_voice = coalesce($5, gemini_voice),
        enable_affective_dialog = coalesce($6, enable_affective_dialog),
        global_daily_session_limit = coalesce($7, global_daily_session_limit),
@@ -254,6 +285,7 @@ export async function updateAppSettings(
        daily_session_limit,
        coalesce(global_daily_session_limit, 50) as global_daily_session_limit,
        max_session_seconds,
+       coalesce(companion_max_session_seconds, 600) as companion_max_session_seconds,
        coalesce(nullif(trim(gemini_voice), ''), 'Sulafat') as gemini_voice,
        coalesce(enable_affective_dialog, true) as enable_affective_dialog,
        coalesce(enable_daily_horoscope_push, true) as enable_daily_horoscope_push,
@@ -295,6 +327,9 @@ export async function updateAppSettings(
         : null,
       typeof patch.enable_feedback_learning === "boolean"
         ? patch.enable_feedback_learning
+        : null,
+      typeof patch.companion_max_session_seconds === "number"
+        ? patch.companion_max_session_seconds
         : null
     ]
   );
