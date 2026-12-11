@@ -19,6 +19,7 @@ export interface MaeMorChatResult {
     title: string;
     eventDate: string;
   } | null;
+  memoryOptOutBlockedReminder?: boolean;
 }
 
 const suggestTarotSessionTool = {
@@ -267,7 +268,8 @@ export async function generateMaeMorChatReply(
       suggestTarotTopic: null,
       suggestPalm: false,
       suggestCompanionTopic: null,
-      savedEvent: null
+      savedEvent: null,
+      memoryOptOutBlockedReminder: true
     };
   }
 

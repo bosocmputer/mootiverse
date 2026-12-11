@@ -320,7 +320,8 @@ function resolvePublicAssetUrl(
 function buildPanAvatarBox(
   assetBaseUrl: string,
   sizePx: string,
-  avatarPath = DEFAULT_KHAMOI_PORTRAIT_PATH
+  avatarPath = DEFAULT_KHAMOI_PORTRAIT_PATH,
+  borderColor = "#D4AF6A"
 ): Record<string, unknown> | null {
   if (!assetBaseUrl) return null;
   const resolvedPath = avatarPath.startsWith("/") ? avatarPath : `/${avatarPath}`;
@@ -332,7 +333,7 @@ function buildPanAvatarBox(
     height: sizePx,
     cornerRadius: "100px",
     borderWidth: "1px",
-    borderColor: "#D4AF6A",
+    borderColor,
     backgroundColor: "#1E1530",
     contents: [
       {
@@ -540,7 +541,7 @@ export function buildPalmInviteFlexMessage(
       },
       {
         type: "text",
-        text: "Mootiverse · หัตถศาสตร์ 4 เส้นหลัก",
+        text: "Mootiverse · หัตถศาสตร์ 6 เส้นหลัก",
         color: "#D4AF6A",
         size: "xxs",
         margin: "xs",
@@ -576,7 +577,7 @@ export function buildPalmInviteFlexMessage(
         contents: [
           {
             type: "text",
-            text: "ถ่ายหรืออัปโหลดภาพฝ่ามือในห้องสแกน เพื่อวิเคราะห์เส้นชีวิต เส้นสมอง เส้นหัวใจ เส้นวาสนา และเนินบนฝ่ามือ พร้อมขีดเส้นอธิบายทีละเส้นค่ะ",
+            text: "สแกนฝ่ามือสดผ่านกล้องอัตโนมัติ (Auto-Scan) เพื่อวิเคราะห์ครบ 6 เส้นสำคัญ (ชีวิต สมอง หัวใจ วาสนา อาทิตย์ พุธ) พร้อมขีดเส้นอธิบายทีละเส้นค่ะ",
             color: "#D9CFE8",
             size: "xs",
             lineSpacing: "5px",
@@ -1756,6 +1757,66 @@ export function buildSessionSummaryFlexMessage(
   };
 }
 
+function buildOunjaiFlexHeader(
+  title: string,
+  subtitle: string,
+  assetBaseUrl?: string
+): Record<string, unknown> {
+  const base = resolveAssetBaseUrl(assetBaseUrl) || FALLBACK_PUBLIC_APP_URL;
+  const avatarBox = buildPanAvatarBox(
+    base,
+    "44px",
+    DEFAULT_OUNJAI_PORTRAIT_PATH,
+    "#6EC29C"
+  );
+  const rowContents: Record<string, unknown>[] = [];
+  if (avatarBox) {
+    rowContents.push(avatarBox);
+  }
+  rowContents.push({
+    type: "box",
+    layout: "vertical",
+    flex: 1,
+    justifyContent: "center",
+    contents: [
+      {
+        type: "text",
+        text: "อุ่นใจ · มุมพักใจ",
+        size: "xxs",
+        weight: "bold",
+        color: "#6EC29C",
+        wrap: true
+      },
+      {
+        type: "text",
+        text: title.trim() || "มุมพักใจ · อุ่นใจ",
+        size: "md",
+        weight: "bold",
+        color: "#F5F0FA",
+        wrap: true,
+        margin: "xs"
+      },
+      {
+        type: "text",
+        text: subtitle.trim() || "รับฟังไม่ตัดสิน · ไม่มีการดูดวง",
+        size: "xxs",
+        color: "#A7D7C5",
+        wrap: true,
+        margin: "xs"
+      }
+    ]
+  });
+
+  return {
+    type: "box",
+    layout: "horizontal",
+    spacing: "md",
+    paddingAll: "16px",
+    alignItems: "center",
+    contents: rowContents
+  };
+}
+
 function buildMootiverseFlexHeader(
   title: string,
   subtitle: string,
@@ -2239,7 +2300,7 @@ export function buildDailyHoroscopeFlexMessage(
 
   const palmGuidanceText =
     input.latestPalmDaysAgo === null || input.latestPalmDaysAgo === undefined
-      ? "ยังไม่เคยสแกนลายมือกับคำออย · ลองเช็ก 4 เส้นหลักในห้องดูดวงได้ทุกเมื่อ"
+      ? "ยังไม่เคยสแกนลายมือกับคำออย · ลองเช็ก 6 เส้นหลักในห้องดูดวงได้ทุกเมื่อ"
       : input.latestPalmDaysAgo >= 30
         ? `ห่างจากการสแกนลายมือล่าสุด ${input.latestPalmDaysAgo} วันแล้ว · อัปเดตเส้นลายมือใหม่กับคำออยได้`
         : "ไพ่ประจำวันรีเซ็ตใหม่ทุกเช้า · เลือกคุยเจาะลึกกับเซียหรือคำออยด้านล่าง";
@@ -3320,10 +3381,10 @@ export function buildCompanionInviteFlexMessage(
         body: { backgroundColor: "#140E20" },
         footer: { backgroundColor: "#0B0712" }
       },
-      header: buildMootiverseFlexHeader(
+      header: buildOunjaiFlexHeader(
         "มุมพักใจ · อุ่นใจ (Ounjai)",
         "รับฟังไม่ตัดสิน · ไม่มีการดูดวง",
-        resolvedAsset
+        resolvedAsset || FALLBACK_PUBLIC_APP_URL
       ),
       body: {
         type: "box",
@@ -3495,4 +3556,1117 @@ export async function getLineOaQuota(
       error: err instanceof Error ? err.message : String(err)
     };
   }
+}
+
+const THAI_MONTH_ABBR = [
+  "ม.ค.",
+  "ก.พ.",
+  "มี.ค.",
+  "เม.ย.",
+  "พ.ค.",
+  "มิ.ย.",
+  "ก.ค.",
+  "ส.ค.",
+  "ก.ย.",
+  "ต.ค.",
+  "พ.ย.",
+  "ธ.ค."
+];
+
+function formatThaiCalendarDate(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim());
+  if (!m) return iso.trim() || "เร็วๆ นี้";
+  const yearBe = Number(m[1]) + 543;
+  const monthIdx = Number(m[2]) - 1;
+  const day = Number(m[3]);
+  const monthName = THAI_MONTH_ABBR[monthIdx];
+  if (!monthName || Number.isNaN(day) || Number.isNaN(yearBe)) {
+    return iso.trim() || "เร็วๆ นี้";
+  }
+  return `${day} ${monthName} ${yearBe}`;
+}
+
+function buildCompactActionTile(params: {
+  label: string;
+  caption?: string;
+  action: Record<string, unknown>;
+  bgColor?: string;
+  borderColor?: string;
+  labelColor?: string;
+  captionColor?: string;
+  flex?: number;
+}): Record<string, unknown> {
+  const contents: Record<string, unknown>[] = [
+    {
+      type: "text",
+      text: params.label,
+      size: "xs",
+      weight: "bold",
+      color: params.labelColor ?? "#F5F0FA",
+      wrap: true
+    }
+  ];
+  if (params.caption) {
+    contents.push({
+      type: "text",
+      text: params.caption,
+      size: "xxs",
+      color: params.captionColor ?? "#B0A2C6",
+      margin: "xs",
+      wrap: true
+    });
+  }
+  return {
+    type: "box",
+    layout: "vertical",
+    ...(typeof params.flex === "number" ? { flex: params.flex } : {}),
+    backgroundColor: params.bgColor ?? "#1E1530",
+    borderColor: params.borderColor ?? "#2E2245",
+    borderWidth: "1px",
+    cornerRadius: "10px",
+    paddingAll: "10px",
+    action: params.action,
+    contents
+  };
+}
+
+export function buildWelcomeCarouselFlexMessage(
+  liffUrl: string,
+  assetBaseUrl?: string
+): LineFlexMessage {
+  const base = resolveAssetBaseUrl(assetBaseUrl) || FALLBACK_PUBLIC_APP_URL;
+  const cleanLiff = liffUrl.trim();
+  const sep = cleanLiff.includes("?") ? "&" : "?";
+
+  const palmAction: Record<string, unknown> = cleanLiff
+    ? {
+        type: "uri",
+        label: "สแกนลายมือ 6 เส้น",
+        uri: `${cleanLiff}${sep}teller=pan&mode=palm`
+      }
+    : {
+        type: "message",
+        label: "สแกนลายมือ 6 เส้น",
+        text: "ดูลายมือ"
+      };
+
+  const tarotAction: Record<string, unknown> = cleanLiff
+    ? {
+        type: "uri",
+        label: "เปิดไพ่กับเซีย",
+        uri: `${cleanLiff}${sep}teller=seer`
+      }
+    : {
+        type: "message",
+        label: "เปิดไพ่กับเซีย",
+        text: "อยากเปิดไพ่ทาโร่"
+      };
+
+  const buildShowcaseBubble = (cfg: {
+    imagePath: string;
+    badge: string;
+    badgeColor: string;
+    title: string;
+    description: string;
+    bodyBg: string;
+    buttonColor: string;
+    action: Record<string, unknown>;
+  }): Record<string, unknown> => ({
+    type: "bubble",
+    size: "kilo",
+    styles: {
+      body: { backgroundColor: cfg.bodyBg },
+      footer: { backgroundColor: "#0B0712" }
+    },
+    hero: {
+      type: "image",
+      url: `${base}${cfg.imagePath}`,
+      size: "full",
+      aspectRatio: "4:3",
+      aspectMode: "cover"
+    },
+    body: {
+      type: "box",
+      layout: "vertical",
+      paddingAll: "16px",
+      spacing: "sm",
+      contents: [
+        {
+          type: "text",
+          text: cfg.badge,
+          size: "xxs",
+          weight: "bold",
+          color: cfg.badgeColor,
+          wrap: true
+        },
+        {
+          type: "text",
+          text: cfg.title,
+          size: "md",
+          weight: "bold",
+          color: "#F5F0FA",
+          wrap: true
+        },
+        {
+          type: "text",
+          text: cfg.description,
+          size: "xs",
+          color: "#D9CFE8",
+          lineSpacing: "5px",
+          wrap: true
+        }
+      ]
+    },
+    footer: {
+      type: "box",
+      layout: "vertical",
+      paddingAll: "12px",
+      contents: [
+        {
+          type: "button",
+          style: "primary",
+          color: cfg.buttonColor,
+          height: "sm",
+          action: cfg.action
+        }
+      ]
+    }
+  });
+
+  return {
+    type: "flex",
+    altText:
+      "ยินดีต้อนรับสู่ Mootiverse · เลือกดูลายมือ 6 เส้น เปิดไพ่ 78 ใบ หรือพักใจกับอุ่นใจ".slice(
+        0,
+        380
+      ),
+    contents: {
+      type: "carousel",
+      contents: [
+        buildShowcaseBubble({
+          imagePath: DEFAULT_KHAMOI_PORTRAIT_PATH,
+          badge: "หัตถศาสตร์ · Auto-Scan",
+          badgeColor: "#D4AF6A",
+          title: "หมอดูคำออย",
+          description:
+            "สแกนลายมือสดผ่านกล้อง ครบ 6 เส้นสำคัญ พร้อมขีดเส้นอธิบายทีละเส้น (ไม่เก็บภาพต้นฉบับ)",
+          bodyBg: "#140E20",
+          buttonColor: "#C69C53",
+          action: palmAction
+        }),
+        buildShowcaseBubble({
+          imagePath: DEFAULT_SEER_PORTRAIT_PATH,
+          badge: "ไพ่ทาโรต์ครบสำรับ 78 ใบ",
+          badgeColor: "#D4AF6A",
+          title: "เซีย (Seer)",
+          description:
+            "สุ่มไพ่จากสำรับจริงหลังบ้าน พร้อมสนทนาเสียงสดหรือพิมพ์ถาม และจดจำเรื่องต่อเนื่องข้ามรอบ",
+          bodyBg: "#140E20",
+          buttonColor: "#C69C53",
+          action: tarotAction
+        }),
+        buildShowcaseBubble({
+          imagePath: DEFAULT_OUNJAI_PORTRAIT_PATH,
+          badge: "มุมพักใจ · ไม่มีการดูดวง",
+          badgeColor: "#6EC29C",
+          title: "อุ่นใจ (Ounjai)",
+          description:
+            "พื้นที่ปลอดภัยรับฟังแบบไม่ตัดสิน พิมพ์คุยในแชตนี้หรือโทรคุยสดได้ 24 ชม. แยกข้อมูลเป็นส่วนตัว",
+          bodyBg: "#0E221D",
+          buttonColor: "#6EC29C",
+          action: {
+            type: "message",
+            label: "เริ่มคุยกับอุ่นใจ",
+            text: "เปิดมุมพักใจ"
+          }
+        })
+      ]
+    }
+  };
+}
+
+export function buildHelpMenuFlexMessage(
+  liffUrl: string,
+  assetBaseUrl?: string
+): LineFlexMessage {
+  const base = resolveAssetBaseUrl(assetBaseUrl) || FALLBACK_PUBLIC_APP_URL;
+  const cleanLiff = liffUrl.trim();
+  const sep = cleanLiff.includes("?") ? "&" : "?";
+
+  const palmAction: Record<string, unknown> = cleanLiff
+    ? {
+        type: "uri",
+        label: "สแกนลายมือ 6 เส้น · คำออย",
+        uri: `${cleanLiff}${sep}teller=pan&mode=palm`
+      }
+    : {
+        type: "message",
+        label: "สแกนลายมือ 6 เส้น · คำออย",
+        text: "ดูลายมือ"
+      };
+
+  const tarotAction: Record<string, unknown> = cleanLiff
+    ? {
+        type: "uri",
+        label: "เปิดไพ่ 78 ใบ · เซีย",
+        uri: `${cleanLiff}${sep}teller=seer`
+      }
+    : {
+        type: "message",
+        label: "เปิดไพ่ 78 ใบ · เซีย",
+        text: "อยากเปิดไพ่ทาโร่"
+      };
+
+  const companionSectionContents: Record<string, unknown>[] = [
+    {
+      type: "text",
+      text: "มุมพักใจ (อุ่นใจ · ไม่มีการดูดวง)",
+      size: "xxs",
+      weight: "bold",
+      color: "#6EC29C"
+    },
+    buildCompactActionTile({
+      label: "พิมพ์คุยระบายกับอุ่นใจในแชตนี้",
+      caption: "รับฟังไม่ตัดสิน · พิมพ์ \"กลับโหมดดูดวง\" เพื่อออกได้เสมอ",
+      bgColor: "#122922",
+      borderColor: "#2B5B4A",
+      labelColor: "#6EC29C",
+      captionColor: "#A7D7C5",
+      action: {
+        type: "message",
+        label: "คุยระบายกับอุ่นใจในแชต",
+        text: "เปิดมุมพักใจ"
+      }
+    })
+  ];
+
+  if (cleanLiff) {
+    companionSectionContents.push(
+      buildCompactActionTile({
+        label: "โทรคุยสดด้วยเสียงกับอุ่นใจ",
+        caption: "สนทนาเสียงสดเป็นส่วนตัว 24 ชม.",
+        bgColor: "#122922",
+        borderColor: "#2B5B4A",
+        labelColor: "#F5F0FA",
+        captionColor: "#A7D7C5",
+        action: {
+          type: "uri",
+          label: "โทรคุยสดกับอุ่นใจ",
+          uri: `${cleanLiff}${sep}teller=ounjai`
+        }
+      })
+    );
+  }
+
+  return {
+    type: "flex",
+    altText: "เมนู & วิธีใช้งาน Mootiverse · แตะเลือกดูดวง มุมพักใจ หรือตั้งค่า",
+    contents: {
+      type: "bubble",
+      size: "mega",
+      styles: {
+        header: { backgroundColor: "#0B0712" },
+        body: { backgroundColor: "#140E20" },
+        footer: { backgroundColor: "#0B0712" }
+      },
+      header: buildMootiverseFlexHeader(
+        "เมนู & วิธีใช้งาน",
+        "แตะเลือกบริการหรือคำสั่งลัดได้เลยค่ะ",
+        base
+      ),
+      body: {
+        type: "box",
+        layout: "vertical",
+        paddingAll: "16px",
+        spacing: "md",
+        contents: [
+          {
+            type: "box",
+            layout: "vertical",
+            spacing: "xs",
+            contents: [
+              {
+                type: "text",
+                text: "ดูดวง (Mootiverse)",
+                size: "xxs",
+                weight: "bold",
+                color: "#D4AF6A"
+              },
+              buildCompactActionTile({
+                label: "สแกนดูลายมือ 6 เส้น · หมอดูคำออย",
+                caption: "สแกนสดผ่านกล้อง ไม่เก็บภาพต้นฉบับ",
+                labelColor: "#ECD29E",
+                action: palmAction
+              }),
+              buildCompactActionTile({
+                label: "เปิดไพ่ทาโรต์ 78 ใบ · เซีย (Seer)",
+                caption: "ถามเรื่องงาน เงิน ความรัก โชคลาภ สุขภาพ",
+                labelColor: "#ECD29E",
+                action: tarotAction
+              }),
+              buildCompactActionTile({
+                label: "ดวงประจำวัน & สีเสื้อมงคล",
+                caption: "เปิดไพ่พลังใจวันละ 1 ครั้ง พร้อมข้อควรระวัง",
+                labelColor: "#F5F0FA",
+                action: {
+                  type: "message",
+                  label: "ดวงประจำวัน · สีเสื้อ",
+                  text: "ดวงวันนี้"
+                }
+              })
+            ]
+          },
+          {
+            type: "box",
+            layout: "vertical",
+            spacing: "xs",
+            contents: companionSectionContents
+          },
+          {
+            type: "box",
+            layout: "vertical",
+            spacing: "xs",
+            contents: [
+              {
+                type: "text",
+                text: "ผู้ช่วยส่วนตัว & ตั้งค่า",
+                size: "xxs",
+                weight: "bold",
+                color: "#B8A3E3"
+              },
+              {
+                type: "box",
+                layout: "horizontal",
+                spacing: "sm",
+                contents: [
+                  buildCompactActionTile({
+                    flex: 1,
+                    label: "รับดวงเช้า 07:30",
+                    bgColor: "#140E20",
+                    borderColor: "#433263",
+                    labelColor: "#ECD29E",
+                    action: {
+                      type: "message",
+                      label: "เปิดดวงเช้า 07:30",
+                      text: "เปิดดวงเช้า"
+                    }
+                  }),
+                  buildCompactActionTile({
+                    flex: 1,
+                    label: "พักดวงเช้า",
+                    bgColor: "#140E20",
+                    borderColor: "#2E2245",
+                    labelColor: "#D9CFE8",
+                    action: {
+                      type: "message",
+                      label: "พักดวงเช้า",
+                      text: "พักรับดวงเช้า"
+                    }
+                  })
+                ]
+              },
+              {
+                type: "box",
+                layout: "horizontal",
+                spacing: "sm",
+                contents: [
+                  buildCompactActionTile({
+                    flex: 1,
+                    label: "ดูการ์ดแนะนำตัว",
+                    bgColor: "#140E20",
+                    borderColor: "#433263",
+                    labelColor: "#F5F0FA",
+                    action: {
+                      type: "message",
+                      label: "ดูการ์ดแนะนำตัว",
+                      text: "แนะนำตัว"
+                    }
+                  }),
+                  buildCompactActionTile({
+                    flex: 1,
+                    label: "ล้างความจำ PDPA",
+                    bgColor: "#140E20",
+                    borderColor: "#2E2245",
+                    labelColor: "#F6A5AE",
+                    action: {
+                      type: "message",
+                      label: "ล้างความจำ PDPA",
+                      text: "/forget"
+                    }
+                  })
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      footer: {
+        type: "box",
+        layout: "vertical",
+        paddingAll: "12px",
+        contents: [
+          {
+            type: "text",
+            text: "พิมพ์ฝากเตือนนัดในแชตได้เลย (เช่น 14/12 มีประชุม 11 โมง) · ฉุกเฉินโทร 1323 ฟรี 24 ชม.",
+            size: "xxs",
+            color: "#B0A2C6",
+            align: "center",
+            wrap: true
+          }
+        ]
+      }
+    }
+  };
+}
+
+export function buildSavedEventTicketFlexMessage(input: {
+  title: string;
+  eventDate: string;
+  liffUrl?: string;
+  assetBaseUrl?: string;
+}): LineFlexMessage {
+  const base = resolveAssetBaseUrl(input.assetBaseUrl) || FALLBACK_PUBLIC_APP_URL;
+  const cleanTitle = input.title.trim() || "นัดสำคัญของคุณ";
+  const formattedDate = formatThaiCalendarDate(input.eventDate);
+  const cleanLiff = (input.liffUrl ?? "").trim();
+  const sep = cleanLiff.includes("?") ? "&" : "?";
+
+  const footerContents: Record<string, unknown>[] = [];
+  if (cleanLiff) {
+    footerContents.push({
+      type: "box",
+      layout: "vertical",
+      backgroundColor: "#140E20",
+      borderColor: "#433263",
+      borderWidth: "1px",
+      cornerRadius: "8px",
+      paddingAll: "10px",
+      action: {
+        type: "uri",
+        label: "เปิดสมุดบันทึกดวง",
+        uri: `${cleanLiff}${sep}tab=history`
+      },
+      contents: [
+        {
+          type: "text",
+          text: "เปิดสมุดบันทึกดวง",
+          size: "xs",
+          weight: "bold",
+          color: "#ECD29E",
+          align: "center"
+        }
+      ]
+    });
+  }
+  footerContents.push({
+    type: "text",
+    text: "ถามย้อนหลังได้เสมอ เช่น 'วันที่ 14 มีนัดอะไรไหม'",
+    size: "xxs",
+    color: "#B0A2C6",
+    align: "center",
+    wrap: true
+  });
+
+  return {
+    type: "flex",
+    altText: `บันทึกเตือน "${cleanTitle}" วันที่ ${formattedDate} เรียบร้อยค่ะ`.slice(0, 380),
+    contents: {
+      type: "bubble",
+      size: "mega",
+      styles: {
+        header: { backgroundColor: "#0B0712" },
+        body: { backgroundColor: "#140E20" },
+        footer: { backgroundColor: "#0B0712" }
+      },
+      header: buildMootiverseFlexHeader(
+        "บันทึกเตือนนัดเรียบร้อย",
+        "ผู้ช่วยความจำ Mootiverse",
+        base
+      ),
+      body: {
+        type: "box",
+        layout: "vertical",
+        paddingAll: "16px",
+        contents: [
+          {
+            type: "box",
+            layout: "vertical",
+            backgroundColor: "#1E1530",
+            borderColor: "#D4AF6A",
+            borderWidth: "1px",
+            cornerRadius: "12px",
+            paddingAll: "14px",
+            spacing: "xs",
+            contents: [
+              {
+                type: "text",
+                text: "นัดสำคัญที่บันทึกไว้",
+                size: "xxs",
+                weight: "bold",
+                color: "#D4AF6A"
+              },
+              {
+                type: "text",
+                text: cleanTitle,
+                size: "md",
+                weight: "bold",
+                color: "#F5F0FA",
+                wrap: true
+              },
+              {
+                type: "text",
+                text: `วันที่ ${formattedDate}`,
+                size: "sm",
+                weight: "bold",
+                color: "#ECD29E",
+                margin: "xs",
+                wrap: true
+              },
+              {
+                type: "text",
+                text: "ระบบจะส่งการ์ดเตือนช่วงเช้า 08:00–10:30 น.",
+                size: "xxs",
+                color: "#B0A2C6",
+                margin: "xs",
+                wrap: true
+              }
+            ]
+          }
+        ]
+      },
+      footer: {
+        type: "box",
+        layout: "vertical",
+        paddingAll: "14px",
+        spacing: "sm",
+        contents: footerContents
+      }
+    }
+  };
+}
+
+export function buildChatGuideFlexMessage(
+  nickname?: string | null,
+  _liffUrl?: string,
+  assetBaseUrl?: string
+): LineFlexMessage {
+  const base = resolveAssetBaseUrl(assetBaseUrl) || FALLBACK_PUBLIC_APP_URL;
+  const cleanNick = nickname?.trim();
+  const greet = cleanNick ? `คุณ${cleanNick}` : "คุณ";
+
+  return {
+    type: "flex",
+    altText: "พิมพ์คุย ถามดวงย้อนหลัง ฝากเตือนนัด หรือพักใจกับอุ่นใจในแชตนี้ได้เลยค่ะ",
+    contents: {
+      type: "bubble",
+      size: "mega",
+      styles: {
+        header: { backgroundColor: "#0B0712" },
+        body: { backgroundColor: "#140E20" },
+        footer: { backgroundColor: "#0B0712" }
+      },
+      header: buildMootiverseFlexHeader(
+        "พิมพ์คุยในแชตนี้ได้เลยค่ะ",
+        "ถามดวงย้อนหลัง · ฝากเตือนนัด · พักใจ 24 ชม.",
+        base
+      ),
+      body: {
+        type: "box",
+        layout: "vertical",
+        paddingAll: "16px",
+        spacing: "md",
+        contents: [
+          {
+            type: "text",
+            text: `คุยกับ${greet}ได้ทุกเรื่องในแชต LINE นี้เลยนะคะ ทั้งถามขยายความคำทำนายย้อนหลัง ฝากเตือนวันสำคัญ หรือสลับไปพักใจกับอุ่นใจค่ะ`,
+            size: "xs",
+            color: "#D9CFE8",
+            lineSpacing: "5px",
+            wrap: true
+          },
+          {
+            type: "box",
+            layout: "vertical",
+            backgroundColor: "#1E1530",
+            borderColor: "#2E2245",
+            borderWidth: "1px",
+            cornerRadius: "10px",
+            paddingAll: "12px",
+            contents: [
+              {
+                type: "text",
+                text: "ตัวอย่างฝากเตือนนัด: พิมพ์ \"14/12 มีประชุม 11 โมง\" ส่งมาในแชตได้เลยค่ะ",
+                size: "xxs",
+                color: "#ECD29E",
+                wrap: true
+              }
+            ]
+          },
+          {
+            type: "box",
+            layout: "vertical",
+            spacing: "xs",
+            contents: [
+              buildCompactActionTile({
+                label: "เช็กดวงและสีเสื้อมงคลวันนี้",
+                action: {
+                  type: "message",
+                  label: "เช็กดวงวันนี้",
+                  text: "ดวงวันนี้"
+                }
+              }),
+              buildCompactActionTile({
+                label: "เช็กนัดสำคัญที่ฝากเตือนไว้",
+                action: {
+                  type: "message",
+                  label: "เช็กนัดที่ฝากเตือน",
+                  text: "ช่วงนี้มีนัดสำคัญอะไรบ้าง"
+                }
+              }),
+              buildCompactActionTile({
+                label: "เข้ามุมพักใจ · คุยระบายกับอุ่นใจ",
+                bgColor: "#122922",
+                borderColor: "#2B5B4A",
+                labelColor: "#6EC29C",
+                action: {
+                  type: "message",
+                  label: "เข้ามุมพักใจ",
+                  text: "เปิดมุมพักใจ"
+                }
+              })
+            ]
+          }
+        ]
+      },
+      footer: {
+        type: "box",
+        layout: "vertical",
+        paddingAll: "12px",
+        contents: [
+          {
+            type: "text",
+            text: "แตะหัวข้อด้านบนเพื่อเริ่ม หรือพิมพ์ข้อความของคุณส่งมาได้ทันที",
+            size: "xxs",
+            color: "#B0A2C6",
+            align: "center",
+            wrap: true
+          }
+        ]
+      }
+    }
+  };
+}
+
+export function buildCompanionClosingFlexMessage(
+  closingNote: string,
+  _liffUrl?: string,
+  assetBaseUrl?: string
+): LineFlexMessage {
+  const base = resolveAssetBaseUrl(assetBaseUrl) || FALLBACK_PUBLIC_APP_URL;
+  const note =
+    closingNote.trim() ||
+    "ขอบคุณที่เล่าให้อุ่นใจฟังนะคะ ขอให้วันนี้ใจเบาลงอีกนิดและได้พักผ่อนอย่างสบายใจค่ะ";
+
+  return {
+    type: "flex",
+    altText: `บันทึกกำลังใจจากอุ่นใจ: ${note}`.slice(0, 380),
+    sender: buildOunjaiLineSender(base),
+    contents: {
+      type: "bubble",
+      size: "mega",
+      styles: {
+        header: { backgroundColor: "#0E221D" },
+        body: { backgroundColor: "#140E20" },
+        footer: { backgroundColor: "#0B0712" }
+      },
+      header: buildOunjaiFlexHeader(
+        "บันทึกกำลังใจจากอุ่นใจ",
+        "สลับกลับโหมดหลัก Mootiverse เรียบร้อยแล้ว",
+        base
+      ),
+      body: {
+        type: "box",
+        layout: "vertical",
+        paddingAll: "16px",
+        spacing: "md",
+        contents: [
+          {
+            type: "box",
+            layout: "vertical",
+            backgroundColor: "#122922",
+            borderColor: "#2B5B4A",
+            borderWidth: "1px",
+            cornerRadius: "12px",
+            paddingAll: "14px",
+            contents: [
+              {
+                type: "text",
+                text: note,
+                size: "sm",
+                color: "#F5F0FA",
+                lineSpacing: "6px",
+                wrap: true
+              }
+            ]
+          },
+          {
+            type: "text",
+            text: "ตอนนี้ห้องแชตกลับสู่โหมดผู้ช่วยหลัก Mootiverse แล้วค่ะ แวะมาพักใจได้เสมอ",
+            size: "xxs",
+            color: "#B0A2C6",
+            wrap: true
+          }
+        ]
+      },
+      footer: {
+        type: "box",
+        layout: "horizontal",
+        paddingAll: "14px",
+        spacing: "sm",
+        contents: [
+          buildCompactActionTile({
+            flex: 1,
+            label: "กลับมาคุยกับอุ่นใจ",
+            bgColor: "#122922",
+            borderColor: "#6EC29C",
+            labelColor: "#6EC29C",
+            action: {
+              type: "message",
+              label: "กลับมาคุยกับอุ่นใจ",
+              text: "เปิดมุมพักใจ"
+            }
+          }),
+          buildCompactActionTile({
+            flex: 1,
+            label: "สายด่วน 1323",
+            bgColor: "#140E20",
+            borderColor: "#2E2245",
+            labelColor: "#F5F0FA",
+            action: {
+              type: "uri",
+              label: "โทร 1323",
+              uri: THAI_CRISIS_RESOURCES.hotline1323.telUri
+            }
+          })
+        ]
+      }
+    }
+  };
+}
+
+export function buildDailyQuotaFlexMessage(
+  limit: number,
+  isCompanion = false,
+  assetBaseUrl?: string
+): LineFlexMessage {
+  const base = resolveAssetBaseUrl(assetBaseUrl) || FALLBACK_PUBLIC_APP_URL;
+
+  if (isCompanion) {
+    return {
+      type: "flex",
+      altText: `คุยกับอุ่นใจครบโควตา ${limit} ข้อความวันนี้แล้ว · พักผ่อนก่อนนะคะ (ฉุกเฉินโทร 1323)`.slice(
+        0,
+        380
+      ),
+      sender: buildOunjaiLineSender(base),
+      contents: {
+        type: "bubble",
+        size: "mega",
+        styles: {
+          header: { backgroundColor: "#0E221D" },
+          body: { backgroundColor: "#140E20" },
+          footer: { backgroundColor: "#0B0712" }
+        },
+        header: buildOunjaiFlexHeader(
+          "พักหายใจกันก่อนนะคะ",
+          `คุยครบโควตาวันนี้แล้ว (${limit} ข้อความ)`,
+          base
+        ),
+        body: {
+          type: "box",
+          layout: "vertical",
+          paddingAll: "16px",
+          spacing: "md",
+          contents: [
+            {
+              type: "text",
+              text: `วันนี้เราคุยกันในมุมพักใจครบ ${limit} ข้อความแล้วนะคะ อุ่นใจขอให้คุณได้พักหายใจ พักผ่อนให้สบายใจก่อน แล้วพรุ่งนี้โควตาจะรีเซ็ตกลับมาคุยกันต่อได้ค่ะ`,
+              size: "xs",
+              color: "#F5F0FA",
+              lineSpacing: "6px",
+              wrap: true
+            },
+            {
+              type: "box",
+              layout: "vertical",
+              backgroundColor: "#122922",
+              borderColor: "#2B5B4A",
+              borderWidth: "1px",
+              cornerRadius: "10px",
+              paddingAll: "12px",
+              contents: [
+                {
+                  type: "text",
+                  text: "หากตอนนี้รู้สึกไม่ไหวหรืออยากคุยกับผู้เชี่ยวชาญด่วน โทรสายด่วนสุขภาพจิต 1323 ได้ฟรีตลอด 24 ชม. ค่ะ",
+                  size: "xxs",
+                  color: "#A7D7C5",
+                  lineSpacing: "5px",
+                  wrap: true
+                }
+              ]
+            }
+          ]
+        },
+        footer: {
+          type: "box",
+          layout: "vertical",
+          paddingAll: "14px",
+          spacing: "sm",
+          contents: [
+            {
+              type: "button",
+              style: "primary",
+              color: "#6EC29C",
+              height: "sm",
+              action: {
+                type: "uri",
+                label: "โทรสายด่วนสุขภาพจิต 1323",
+                uri: THAI_CRISIS_RESOURCES.hotline1323.telUri
+              }
+            },
+            {
+              type: "box",
+              layout: "vertical",
+              backgroundColor: "#140E20",
+              borderColor: "#2E2245",
+              borderWidth: "1px",
+              cornerRadius: "8px",
+              paddingAll: "9px",
+              action: {
+                type: "uri",
+                label: "แบบประเมินสุขภาพใจ",
+                uri: THAI_CRISIS_RESOURCES.dmhCheckin.url
+              },
+              contents: [
+                {
+                  type: "text",
+                  text: "แบบประเมินสุขภาพใจ กรมสุขภาพจิต",
+                  size: "xxs",
+                  color: "#B8A3E3",
+                  align: "center"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    };
+  }
+
+  return {
+    type: "flex",
+    altText: `ใช้โควตาแชตใน Mootiverse ครบ ${limit} ข้อความวันนี้แล้ว พักผ่อนก่อนนะคะ`.slice(
+      0,
+      380
+    ),
+    contents: {
+      type: "bubble",
+      size: "mega",
+      styles: {
+        header: { backgroundColor: "#0B0712" },
+        body: { backgroundColor: "#140E20" },
+        footer: { backgroundColor: "#0B0712" }
+      },
+      header: buildMootiverseFlexHeader(
+        "ใช้โควตาแชตวันนี้ครบแล้ว",
+        `ครบ ${limit} ข้อความ/วัน · รีเซ็ตพรุ่งนี้`,
+        base
+      ),
+      body: {
+        type: "box",
+        layout: "vertical",
+        paddingAll: "16px",
+        contents: [
+          {
+            type: "text",
+            text: `วันนี้คุณใช้โควตาแชตใน Mootiverse (มูติเวิร์ส) ครบ ${limit} ข้อความแล้วนะคะ พักผ่อนให้สบายใจก่อน แล้วพรุ่งนี้ค่อยกลับมาคุยกันใหม่นะ`,
+            size: "xs",
+            color: "#F5F0FA",
+            lineSpacing: "6px",
+            wrap: true
+          }
+        ]
+      },
+      footer: {
+        type: "box",
+        layout: "vertical",
+        paddingAll: "14px",
+        contents: [
+          {
+            type: "button",
+            style: "primary",
+            color: "#C69C53",
+            height: "sm",
+            action: {
+              type: "message",
+              label: "เช็กดวงประจำวัน",
+              text: "ดวงวันนี้"
+            }
+          }
+        ]
+      }
+    }
+  };
+}
+
+export function buildBetaLockedFlexMessage(assetBaseUrl?: string): LineFlexMessage {
+  const base = resolveAssetBaseUrl(assetBaseUrl) || FALLBACK_PUBLIC_APP_URL;
+
+  return {
+    type: "flex",
+    altText: "ยินดีต้อนรับสู่ Mootiverse · เปิดรับเฉพาะสมาชิกที่ได้รับเชิญในรอบทดลองนี้ค่ะ",
+    contents: {
+      type: "bubble",
+      size: "mega",
+      styles: {
+        header: { backgroundColor: "#0B0712" },
+        body: { backgroundColor: "#140E20" },
+        footer: { backgroundColor: "#0B0712" }
+      },
+      header: buildMootiverseFlexHeader(
+        "ยินดีต้อนรับสู่ Mootiverse",
+        "รอบทดลองสำหรับสมาชิกที่ได้รับเชิญ",
+        base
+      ),
+      body: {
+        type: "box",
+        layout: "vertical",
+        paddingAll: "16px",
+        contents: [
+          {
+            type: "text",
+            text: "สวัสดีค่ะ ยินดีต้อนรับสู่ Mootiverse (มูติเวิร์ส) นะคะ ตอนนี้ห้องดูดวงและมุมพักใจเปิดรับเฉพาะสมาชิกที่ได้รับเชิญอยู่ค่ะ หากต้องการเปิดสิทธิ์สามารถแจ้งทีมงานได้เลยนะคะ",
+            size: "xs",
+            color: "#F5F0FA",
+            lineSpacing: "6px",
+            wrap: true
+          }
+        ]
+      },
+      footer: {
+        type: "box",
+        layout: "vertical",
+        paddingAll: "12px",
+        contents: [
+          {
+            type: "text",
+            text: "หากได้รับเชิญแล้ว กรุณารอทีมงานอนุมัติสิทธิ์สักครู่ค่ะ",
+            size: "xxs",
+            color: "#B0A2C6",
+            align: "center",
+            wrap: true
+          }
+        ]
+      }
+    }
+  };
+}
+
+export function buildMemoryOptOutReminderFlexMessage(
+  liffUrl?: string,
+  assetBaseUrl?: string
+): LineFlexMessage {
+  const base = resolveAssetBaseUrl(assetBaseUrl) || FALLBACK_PUBLIC_APP_URL;
+  const cleanLiff = (liffUrl ?? "").trim();
+  const sep = cleanLiff.includes("?") ? "&" : "?";
+
+  const footerContents: Record<string, unknown>[] = [
+    {
+      type: "button",
+      style: "primary",
+      color: "#C69C53",
+      height: "sm",
+      action: {
+        type: "message",
+        label: "เปิดโหมดจดจำบริบทเลย",
+        text: "เปิดความจำ"
+      }
+    }
+  ];
+
+  if (cleanLiff) {
+    footerContents.push({
+      type: "box",
+      layout: "vertical",
+      backgroundColor: "#140E20",
+      borderColor: "#433263",
+      borderWidth: "1px",
+      cornerRadius: "8px",
+      paddingAll: "10px",
+      action: {
+        type: "uri",
+        label: "เปิดหน้าตั้งค่า (PDPA)",
+        uri: `${cleanLiff}${sep}tab=history`
+      },
+      contents: [
+        {
+          type: "text",
+          text: "เปิดหน้าตั้งค่า (PDPA)",
+          size: "xs",
+          weight: "bold",
+          color: "#ECD29E",
+          align: "center"
+        }
+      ]
+    });
+  }
+
+  return {
+    type: "flex",
+    altText: "ระบบพักการจดจำบริบทไว้ชั่วคราว · แตะปุ่มเพื่อเปิดโหมดจดจำบริบทและฝากเตือนนัดได้เลยค่ะ",
+    contents: {
+      type: "bubble",
+      size: "mega",
+      styles: {
+        header: { backgroundColor: "#0B0712" },
+        body: { backgroundColor: "#140E20" },
+        footer: { backgroundColor: "#0B0712" }
+      },
+      header: buildMootiverseFlexHeader(
+        "โหมดความเป็นส่วนตัว (PDPA)",
+        "ยังไม่ได้บันทึกนัดเตือนลงระบบ",
+        base
+      ),
+      body: {
+        type: "box",
+        layout: "vertical",
+        paddingAll: "16px",
+        spacing: "sm",
+        contents: [
+          {
+            type: "text",
+            text: "ตอนนี้บัญชีของคุณปิดโหมด \"จดจำบริบทส่วนตัว\" ไว้ตามตั้งค่า PDPA ค่ะ จึงยังไม่สามารถบันทึกนัดหรือส่งการ์ดเตือนล่วงหน้าได้",
+            size: "xs",
+            color: "#F5F0FA",
+            lineSpacing: "6px",
+            wrap: true
+          },
+          {
+            type: "text",
+            text: "แตะปุ่มด้านล่างเพื่อเปิดความจำทันที แล้วส่งนัดที่ต้องการฝากเตือนซ้ำได้เลยนะคะ",
+            size: "xxs",
+            color: "#D4AF6A",
+            wrap: true
+          }
+        ]
+      },
+      footer: {
+        type: "box",
+        layout: "vertical",
+        paddingAll: "14px",
+        spacing: "sm",
+        contents: footerContents
+      }
+    }
+  };
 }

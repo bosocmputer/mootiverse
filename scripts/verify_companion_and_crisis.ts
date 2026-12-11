@@ -11,14 +11,24 @@ import {
   detectCrisisSignal
 } from "../apps/api/src/services/crisis-safety.js";
 import {
+  buildBetaLockedFlexMessage,
   buildBetaLockedMessage,
+  buildChatGuideFlexMessage,
+  buildCompanionClosingFlexMessage,
   buildCompanionInviteFlexMessage,
   buildCompanionQuickReply,
   buildCrisisSupportFlexMessage,
+  buildDailyQuotaFlexMessage,
   buildDailyQuotaMessage,
+  buildHelpMenuFlexMessage,
+  buildMemoryOptOutReminderFlexMessage,
   buildMootiverseLineSender,
   buildOunjaiLineSender,
-  buildSessionSummaryFlexMessage
+  buildPalmInviteFlexMessage,
+  buildSavedEventTicketFlexMessage,
+  buildSessionSummaryFlexMessage,
+  buildWelcomeCarouselFlexMessage,
+  type LineFlexMessage
 } from "../apps/api/src/services/line.js";
 import {
   COMPANION_MODE_TTL_MS,
@@ -272,6 +282,95 @@ async function main(): Promise<void> {
     "Expected PDPA opt-out reminder notice to explain both ways to re-enable memory"
   );
   console.log("[verify:companion] 9. normalizeThaiEventDate & explicit reminder extraction: PASS");
+
+  // 10. Upgraded LINE Flex cards & 6-line palmistry copy parity
+  const liffUrl = "https://liff.line.me/2012982178-tv5bKCY9";
+  const appUrl = "https://mutelive.truebalance-audit.com";
+
+  const assertValidFlex = (msg: LineFlexMessage, label: string): string => {
+    assert.equal(msg.type, "flex", `${label}: expected flex type`);
+    assert.ok(
+      msg.altText.trim().length > 0 && msg.altText.length <= 400,
+      `${label}: invalid altText length (${msg.altText.length})`
+    );
+    const json = JSON.stringify(msg.contents);
+    assert.equal(json.includes('"text":""'), false, `${label}: empty text field in Flex`);
+    assert.equal(json.includes('"uri":""'), false, `${label}: empty uri field in Flex`);
+    return json;
+  };
+
+  const welcomeFlex = buildWelcomeCarouselFlexMessage(liffUrl, appUrl);
+  const welcomeJson = assertValidFlex(welcomeFlex, "welcomeCarousel");
+  assert.equal(welcomeFlex.contents.type, "carousel");
+  const bubbles = (welcomeFlex.contents.contents as Array<{ hero?: { url?: string } }>) ?? [];
+  assert.equal(bubbles.length, 3, "Expected 3 showcase bubbles in welcome carousel");
+  for (const b of bubbles) {
+    assert.ok(b.hero?.url?.startsWith("https://"), `Expected https hero image URL, got ${b.hero?.url}`);
+  }
+  assert.ok(welcomeJson.includes("mordoo_khamoi.jpg"), "Expected Khamoi portrait in welcome carousel");
+  assert.ok(welcomeJson.includes("seer.jpg"), "Expected Seer portrait in welcome carousel");
+  assert.ok(welcomeJson.includes("ounjai.jpg"), "Expected Ounjai portrait in welcome carousel");
+
+  const helpMenuFlex = buildHelpMenuFlexMessage(liffUrl, appUrl);
+  const helpJson = assertValidFlex(helpMenuFlex, "helpMenu");
+  for (const token of ["เปิดมุมพักใจ", "ดวงวันนี้", "แนะนำตัว", "/forget"]) {
+    assert.ok(helpJson.includes(token), `Expected ${token} in help menu Flex`);
+  }
+
+  const savedTicketFlex = buildSavedEventTicketFlexMessage({
+    title: "ลงคลิป TikTok ลายมือ (11:45 น.)",
+    eventDate: "2026-12-12",
+    liffUrl,
+    assetBaseUrl: appUrl
+  });
+  const ticketJson = assertValidFlex(savedTicketFlex, "savedEventTicket");
+  assert.ok(ticketJson.includes("12 ธ.ค. 2569"), "Expected Thai calendar date in ticket Flex");
+  assert.ok(ticketJson.includes("ลงคลิป TikTok ลายมือ"), "Expected event title in ticket Flex");
+  assert.ok(ticketJson.includes("08:00–10:30"), "Expected morning nudge window in ticket Flex");
+
+  const chatGuideFlex = buildChatGuideFlexMessage("บอส", liffUrl, appUrl);
+  const guideJson = assertValidFlex(chatGuideFlex, "chatGuide");
+  assert.ok(guideJson.includes("เปิดมุมพักใจ"), "Expected เปิดมุมพักใจ in chat guide Flex");
+  assert.ok(guideJson.includes("ดวงวันนี้"), "Expected ดวงวันนี้ in chat guide Flex");
+
+  const closingFlex = buildCompanionClosingFlexMessage(
+    "วันนี้เหนื่อยมามากแล้ว คืนนี้พักให้เต็มที่นะคะ",
+    liffUrl,
+    appUrl
+  );
+  const closingJson = assertValidFlex(closingFlex, "companionClosing");
+  assert.equal(closingFlex.sender?.name, "อุ่นใจ · มุมพักใจ");
+  assert.ok(closingJson.includes("ounjai.jpg"), "Expected ounjai.jpg in closing Flex header");
+  assert.ok(closingJson.includes("วันนี้เหนื่อยมามากแล้ว"), "Expected closingNote in closing Flex");
+  assert.ok(closingJson.includes("tel:1323"), "Expected tel:1323 in closing Flex");
+
+  const companionQuotaFlex = buildDailyQuotaFlexMessage(30, true, appUrl);
+  const compQuotaJson = assertValidFlex(companionQuotaFlex, "companionQuotaFlex");
+  assert.equal(companionQuotaFlex.sender?.name, "อุ่นใจ · มุมพักใจ");
+  assert.ok(compQuotaJson.includes("tel:1323"), "Expected tel:1323 in companion quota Flex");
+  assert.ok(compQuotaJson.includes("ounjai.jpg"), "Expected ounjai.jpg in companion quota Flex");
+
+  const defaultQuotaFlex = buildDailyQuotaFlexMessage(30, false, appUrl);
+  const defQuotaJson = assertValidFlex(defaultQuotaFlex, "defaultQuotaFlex");
+  assert.ok(defQuotaJson.includes("Mootiverse"), "Expected Mootiverse in default quota Flex");
+  assert.ok(defQuotaJson.includes("30"), "Expected limit 30 in default quota Flex");
+
+  const betaLockedFlex = buildBetaLockedFlexMessage(appUrl);
+  const betaJson = assertValidFlex(betaLockedFlex, "betaLockedFlex");
+  assert.ok(betaJson.includes("มุมพักใจ"), "Expected มุมพักใจ in betaLocked Flex");
+
+  const optOutFlex = buildMemoryOptOutReminderFlexMessage(liffUrl, appUrl);
+  const optOutJson = assertValidFlex(optOutFlex, "memoryOptOutFlex");
+  assert.ok(optOutJson.includes('"text":"เปิดความจำ"'), "Expected เปิดความจำ action in optOut Flex");
+
+  assert.ok(compStr.includes("ounjai.jpg"), "Expected ounjai.jpg portrait in companionInvite header");
+
+  const palmFlex = buildPalmInviteFlexMessage(liffUrl, appUrl) as LineFlexMessage;
+  const palmJson = assertValidFlex(palmFlex, "palmInvite");
+  assert.ok(palmJson.includes("6 เส้นหลัก"), "Expected 6 เส้นหลัก in palmInvite Flex");
+  assert.equal(palmJson.includes("4 เส้น"), false, "palmInvite must not mention 4 เส้น");
+  assert.equal(palmJson.includes("อัปโหลด"), false, "palmInvite must not mention อัปโหลด");
+  console.log("[verify:companion] 10. Upgraded LINE Flex cards & 6-line palm parity: PASS");
 
   console.log("COMPANION_AND_CRISIS_TESTS_PASSED");
 }

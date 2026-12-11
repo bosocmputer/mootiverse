@@ -13,16 +13,22 @@ import {
 } from "../services/crisis-safety.js";
 import { upsertSessionFeedback } from "../services/feedback.js";
 import {
-  buildBetaLockedMessage,
+  buildBetaLockedFlexMessage,
+  buildChatGuideFlexMessage,
+  buildCompanionClosingFlexMessage,
   buildCompanionInviteFlexMessage,
   buildCompanionQuickReply,
   buildCrisisSupportFlexMessage,
-  buildDailyQuotaMessage,
+  buildDailyQuotaFlexMessage,
   buildDefaultQuickReply,
+  buildHelpMenuFlexMessage,
+  buildMemoryOptOutReminderFlexMessage,
   buildMootiverseLineSender,
   buildOunjaiLineSender,
   buildPalmInviteFlexMessage,
+  buildSavedEventTicketFlexMessage,
   buildTarotSessionFlexMessage,
+  buildWelcomeCarouselFlexMessage,
   type LineMessage,
   replyLineMessages,
   startLineLoadingAnimation,
@@ -109,6 +115,13 @@ const HELP_COMMANDS = new Set([
   "คำสั่ง",
   "help",
   "menu"
+]);
+
+const INTRO_COMMANDS = new Set([
+  "แนะนำตัว",
+  "รู้จักmootiverse",
+  "เริ่มต้น",
+  "welcome"
 ]);
 
 function isDailyHoroscopeQuery(rawText: string): boolean {
@@ -260,8 +273,9 @@ lineWebhookRoutes.post("/line/webhook", async (c) => {
         const welcomeMessages: LineMessage[] = [
           {
             type: "text",
-            text: 'สวัสดีค่ะ ยินดีต้อนรับสู่ Mootiverse (มูติเวิร์ส) นะคะ ที่นี่เป็นทั้งห้องดูดวง (หมอดูคำออย ดูลายมือ 6 เส้น และ เซีย เปิดไพ่ทาโรต์ 78 ใบ) และ "มุมพักใจ (อุ่นใจ)" พื้นที่รับฟังแบบไม่ตัดสินค่ะ\n\nคุณสามารถพิมพ์คุย ระบายความรู้สึก หรือฝากเตือนนัดสำคัญในแชต LINE นี้ได้ตลอด 24 ชม. หรือแตะปุ่มเมนูด้านล่างได้เลยนะคะ'
-          }
+            text: "สวัสดีค่ะ ยินดีต้อนรับสู่ Mootiverse (มูติเวิร์ส) นะคะ เลือกดูดวงหรือแวะพักใจจากการ์ดด้านล่าง หรือพิมพ์คุยในแชตนี้ได้ตลอด 24 ชม. เลยค่ะ"
+          },
+          buildWelcomeCarouselFlexMessage(env.PUBLIC_LIFF_URL, env.PUBLIC_APP_URL)
         ];
         await replyLineMessages(replyToken, withQuickReply(welcomeMessages));
         continue;
@@ -273,7 +287,7 @@ lineWebhookRoutes.post("/line/webhook", async (c) => {
         if (params.get("action") === "daily_pick") {
           const user = await ensureUser(userId);
           if (!user.is_beta_allowed) {
-            await replyLineMessages(replyToken, [buildBetaLockedMessage()]);
+            await replyLineMessages(replyToken, [buildBetaLockedFlexMessage(env.PUBLIC_APP_URL)]);
             continue;
           }
           const rawSlot = Number(params.get("slot"));
@@ -331,7 +345,7 @@ lineWebhookRoutes.post("/line/webhook", async (c) => {
         void recordUserActivity(userId).catch(() => {});
         const user = await ensureUser(userId);
         if (!user.is_beta_allowed) {
-          await replyLineMessages(replyToken, [buildBetaLockedMessage()]);
+          await replyLineMessages(replyToken, [buildBetaLockedFlexMessage(env.PUBLIC_APP_URL)]);
           continue;
         }
         await replyLineMessages(
@@ -339,7 +353,7 @@ lineWebhookRoutes.post("/line/webhook", async (c) => {
           withQuickReply([
             {
               type: "text",
-              text: "ได้รับรูปแล้วค่ะ แต่เพื่อความเป็นส่วนตัว (ไม่เก็บรูปในแชต) และเพื่อให้ระบบช่วยเช็กมุมกล้องพร้อมขีดเส้นลายมือ 4 เส้นหลักบนฝ่ามือได้อย่างแม่นยำ รบกวนเข้าสแกนผ่านห้องดูลายมือของหมอดูคำออยด้านล่างได้เลยนะคะ"
+              text: "ได้รับรูปแล้วค่ะ แต่เพื่อความเป็นส่วนตัว (ไม่เก็บรูปในแชต) และเพื่อให้ระบบช่วยเช็กมุมกล้องพร้อมขีดเส้นลายมือ 6 เส้นหลักบนฝ่ามือได้อย่างแม่นยำ รบกวนเข้าสแกนผ่านห้องดูลายมือของหมอดูคำออยด้านล่างได้เลยนะคะ"
             },
             buildPalmInviteFlexMessage(env.PUBLIC_LIFF_URL, env.PUBLIC_APP_URL)
           ])
@@ -384,7 +398,7 @@ lineWebhookRoutes.post("/line/webhook", async (c) => {
       }
 
       if (!user.is_beta_allowed) {
-        await replyLineMessages(replyToken, [buildBetaLockedMessage()]);
+        await replyLineMessages(replyToken, [buildBetaLockedFlexMessage(env.PUBLIC_APP_URL)]);
         continue;
       }
 
@@ -407,11 +421,11 @@ lineWebhookRoutes.post("/line/webhook", async (c) => {
             await replyLineMessages(
               replyToken,
               withQuickReply([
-                {
-                  type: "text",
-                  sender: ounjaiSender,
-                  text: `${closingNote}\n\n— สลับกลับสู่โหมดผู้ช่วยหลัก Mootiverse เรียบร้อยแล้วนะคะ อยากแวะมาพักใจเมื่อไรแตะปุ่ม "มุมพักใจ" ได้เสมอค่ะ`
-                }
+                buildCompanionClosingFlexMessage(
+                  closingNote,
+                  env.PUBLIC_LIFF_URL,
+                  env.PUBLIC_APP_URL
+                )
               ])
             );
           } else {
@@ -456,15 +470,25 @@ lineWebhookRoutes.post("/line/webhook", async (c) => {
 
       if (isChatGuideCommand(userText)) {
         exitCompanionIfActive();
-        const cleanNick = user.nickname?.trim();
-        const greet = cleanNick ? `คุณ${cleanNick}` : "คุณ";
         await replyLineMessages(
           replyToken,
           withQuickReply([
-            {
-              type: "text",
-              text: `พิมพ์คุย ถามย้อนหลังคำทำนาย หรือฝากเตือนนัดสำคัญ (เช่น "14/12 มีประชุม 11 โมง") ในแชต LINE นี้กับ${greet}ได้เลยนะคะ\n\nหรือถ้าอยากคุยระบายแบบสบายใจกับ "อุ่นใจ" (รับฟังไม่ตัดสิน ไม่มีการดูดวง) แตะปุ่ม "มุมพักใจ · คุยระบาย" ด้านล่างได้เลยค่ะ`
-            }
+            buildChatGuideFlexMessage(
+              user.nickname,
+              env.PUBLIC_LIFF_URL,
+              env.PUBLIC_APP_URL
+            )
+          ])
+        );
+        continue;
+      }
+
+      if (INTRO_COMMANDS.has(userText.toLowerCase().replace(/\s+/g, ""))) {
+        exitCompanionIfActive();
+        await replyLineMessages(
+          replyToken,
+          withQuickReply([
+            buildWelcomeCarouselFlexMessage(env.PUBLIC_LIFF_URL, env.PUBLIC_APP_URL)
           ])
         );
         continue;
@@ -475,19 +499,7 @@ lineWebhookRoutes.post("/line/webhook", async (c) => {
         await replyLineMessages(
           replyToken,
           withQuickReply([
-            {
-              type: "text",
-              text: [
-                "วิธีใช้งาน Mootiverse (มูติเวิร์ส) ง่ายๆ ค่ะ:",
-                "• พิมพ์คุย & ฝากเตือนนัด: พิมพ์เล่าเรื่องที่อยู่ในใจ ปรึกษา หรือฝากเตือนนัดสำคัญ (เช่น \"14/12 มีประชุม 11 โมง\") ในแชต LINE นี้ได้ตลอด 24 ชม.",
-                "• มุมพักใจ (อุ่นใจ): แตะเมนู \"มุมพักใจ · ปรึกษา\" หรือพิมพ์ \"มุมพักใจ\" / \"อยากคุยระบาย\" เพื่อคุยกับอุ่นใจในแชตนี้ (รับฟังไม่ตัดสิน ไม่มีการดูดวง) และพิมพ์ \"กลับโหมดดูดวง\" เมื่อต้องการกลับโหมดปกติ · กรณีฉุกเฉินติดต่อสายด่วนสุขภาพจิต 1323 ได้ตลอด 24 ชม.",
-                "• เปิดไพ่ทาโรต์ 78 ใบกับ \"เซีย (Seer)\": พิมพ์เรื่องที่อยากปรึกษา (งาน เงิน โชคลาภ ความรัก สุขภาพ ครอบครัว แก้เคล็ด)",
-                "• สแกนดูลายมือกับ \"หมอดูคำออย\": พิมพ์ \"ดูลายมือ\" หรือ \"สแกนลายมือ\" เพื่อเข้าห้องสแกนวิเคราะห์ 6 เส้นหลัก (ไม่เก็บภาพต้นฉบับ)",
-                "• ดวงประจำวัน & ข้อควรระวัง: พิมพ์ \"ดวงวันนี้\" หรือแตะเมนู \"ดวงประจำวัน\" (เปิดไพ่ประจำวันได้วันละ 1 ครั้ง)",
-                "• ตั้งค่าแจ้งเตือน: พิมพ์ \"เปิดดวงเช้า\" / \"พักรับดวงเช้า\" (ส่งทุก 07:30 น. พักอัตโนมัติหากไม่ได้เปิดดู 2 วัน) หรือ \"ปิดแจ้งเตือน\" / \"เปิดแจ้งเตือน\"",
-                "• ล้างความจำส่วนตัว (PDPA): พิมพ์ \"/forget\""
-              ].join("\n")
-            }
+            buildHelpMenuFlexMessage(env.PUBLIC_LIFF_URL, env.PUBLIC_APP_URL)
           ])
         );
         continue;
@@ -606,8 +618,11 @@ lineWebhookRoutes.post("/line/webhook", async (c) => {
               const settings = await getAppSettings();
               await replyLineMessages(replyToken, [
                 {
-                  ...buildDailyQuotaMessage(settings.daily_chat_limit, true),
-                  sender: ounjaiSender,
+                  ...buildDailyQuotaFlexMessage(
+                    settings.daily_chat_limit,
+                    true,
+                    env.PUBLIC_APP_URL
+                  ),
                   quickReply: buildCompanionQuickReply(env.PUBLIC_LIFF_URL, true)
                 }
               ]);
@@ -643,9 +658,16 @@ lineWebhookRoutes.post("/line/webhook", async (c) => {
         getDailyChatCount(userId)
       ]);
       if (dailyCount >= settings.daily_chat_limit) {
-        await replyLineMessages(replyToken, [
-          buildDailyQuotaMessage(settings.daily_chat_limit)
-        ]);
+        await replyLineMessages(
+          replyToken,
+          withQuickReply([
+            buildDailyQuotaFlexMessage(
+              settings.daily_chat_limit,
+              false,
+              env.PUBLIC_APP_URL
+            )
+          ])
+        );
         continue;
       }
 
@@ -653,7 +675,30 @@ lineWebhookRoutes.post("/line/webhook", async (c) => {
       const recentLogs = await getRecentChatLogs(userId, 12, "default");
       const result = await generateMaeMorChatReply(user, recentLogs, userText);
 
+      if (result.memoryOptOutBlockedReminder) {
+        await replyLineMessages(
+          replyToken,
+          withQuickReply([
+            buildMemoryOptOutReminderFlexMessage(
+              env.PUBLIC_LIFF_URL,
+              env.PUBLIC_APP_URL
+            )
+          ])
+        );
+        continue;
+      }
+
       const messages: LineMessage[] = [{ type: "text", text: result.replyText }];
+      if (result.savedEvent && !result.suggestPalm && !result.suggestTarotTopic) {
+        messages.push(
+          buildSavedEventTicketFlexMessage({
+            title: result.savedEvent.title,
+            eventDate: result.savedEvent.eventDate,
+            liffUrl: env.PUBLIC_LIFF_URL,
+            assetBaseUrl: env.PUBLIC_APP_URL
+          })
+        );
+      }
       if (result.suggestPalm) {
         messages.push(
           buildPalmInviteFlexMessage(env.PUBLIC_LIFF_URL, env.PUBLIC_APP_URL)
