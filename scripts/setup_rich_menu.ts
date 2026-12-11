@@ -11,12 +11,12 @@ const LEGACY_MANAGED_MENU_NAMES = new Set([
   ADMIN_MENU_NAME
 ]);
 const DEFAULT_LIFF_URL = "https://liff.line.me/2012982178-tv5bKCY9";
-const FALLBACK_ADMIN_USER_ID = "U47cdd3810fc8ec76ddbacf5c50320820";
 
 const MENU_WIDTH = 2500;
 const MENU_HEIGHT = 1240;
-const HERO_HEIGHT = 700;
-const BOTTOM_HEIGHT = MENU_HEIGHT - HERO_HEIGHT; // 540
+const HERO_HEIGHT = 680;
+const HERO_SPLIT_WIDTH = 1250;
+const BOTTOM_HEIGHT = MENU_HEIGHT - HERO_HEIGHT; // 560
 
 interface RichMenuListItem {
   richMenuId: string;
@@ -107,16 +107,12 @@ async function main(): Promise<void> {
 
   const liffUrl = env.PUBLIC_LIFF_URL.trim() || DEFAULT_LIFF_URL;
   const sep = liffUrl.includes("?") ? "&" : "?";
-  const silentModeUrl = `${liffUrl}${sep}mode=silent`;
   const historyUrl = `${liffUrl}${sep}tab=history`;
   const adminUrl = `${liffUrl}${sep}tab=admin`;
 
   const adminUserIds = env.ADMIN_LINE_USER_IDS.split(",")
     .map((id) => id.trim())
     .filter((id) => id.length > 0);
-  if (adminUserIds.length === 0) {
-    adminUserIds.push(FALLBACK_ADMIN_USER_ID);
-  }
 
   // 1. Delete existing menus with our managed names for clean idempotency
   const listRes = await lineJson<{ richmenus?: RichMenuListItem[] }>(
@@ -133,19 +129,23 @@ async function main(): Promise<void> {
     }
   }
 
-  // 2. Create & publish Full-Height (2500x1686) Default Rich Menu
+  // 2. Create & publish 5-Zone Split-Hero Default Rich Menu
   const defaultRichMenuId = await createAndUploadMenu({
     name: DEFAULT_MENU_NAME,
-    chatBarText: "Mootiverse",
+    chatBarText: "เมนู·พิมพ์คุย",
     imagePath: path.join(repoRoot, "assets/rich-menu/mutelive-rich-menu.jpg"),
     areas: [
       {
-        bounds: { x: 0, y: 0, width: MENU_WIDTH, height: HERO_HEIGHT },
+        bounds: { x: 0, y: 0, width: HERO_SPLIT_WIDTH, height: HERO_HEIGHT },
         action: { type: "uri", label: "เข้าห้องดูดวง", uri: liffUrl }
       },
       {
+        bounds: { x: HERO_SPLIT_WIDTH, y: 0, width: MENU_WIDTH - HERO_SPLIT_WIDTH, height: HERO_HEIGHT },
+        action: { type: "message", label: "มุมพักใจ คุยกับอุ่นใจ", text: "เปิดมุมพักใจ" }
+      },
+      {
         bounds: { x: 0, y: HERO_HEIGHT, width: 833, height: BOTTOM_HEIGHT },
-        action: { type: "uri", label: "ดูดวงแบบไม่โทร", uri: silentModeUrl }
+        action: { type: "message", label: "พิมพ์คุยในแชตนี้", text: "พิมพ์คุยในแชตนี้" }
       },
       {
         bounds: { x: 833, y: HERO_HEIGHT, width: 834, height: BOTTOM_HEIGHT },
@@ -155,7 +155,7 @@ async function main(): Promise<void> {
         bounds: { x: 1667, y: HERO_HEIGHT, width: 833, height: BOTTOM_HEIGHT },
         action: {
           type: "message",
-          label: "ดวง & สีเสื้อวันนี้",
+          label: "ดวงประจำวัน",
           text: "ดวงวันนี้"
         }
       }
@@ -178,19 +178,28 @@ async function main(): Promise<void> {
   }
   console.log(`[rich-menu] Default (${MENU_WIDTH}x${MENU_HEIGHT}) richMenuId=${defaultRichMenuId}`);
 
-  // 3. Create & link Full-Height (2500x1686) Admin Rich Menu for admin LINE user(s)
+  if (adminUserIds.length === 0) {
+    console.log("[rich-menu] ADMIN_LINE_USER_IDS is empty; skipping admin rich menu link.");
+    return;
+  }
+
+  // 3. Create & link 5-Zone Split-Hero Admin Rich Menu for admin LINE user(s)
   const adminRichMenuId = await createAndUploadMenu({
     name: ADMIN_MENU_NAME,
-    chatBarText: "เมนูแอดมิน",
+    chatBarText: "เมนู·พิมพ์คุย",
     imagePath: path.join(repoRoot, "assets/rich-menu/mutelive-rich-menu-admin.jpg"),
     areas: [
       {
-        bounds: { x: 0, y: 0, width: MENU_WIDTH, height: HERO_HEIGHT },
+        bounds: { x: 0, y: 0, width: HERO_SPLIT_WIDTH, height: HERO_HEIGHT },
         action: { type: "uri", label: "เข้าห้องดูดวง", uri: liffUrl }
       },
       {
+        bounds: { x: HERO_SPLIT_WIDTH, y: 0, width: MENU_WIDTH - HERO_SPLIT_WIDTH, height: HERO_HEIGHT },
+        action: { type: "message", label: "มุมพักใจ คุยกับอุ่นใจ", text: "เปิดมุมพักใจ" }
+      },
+      {
         bounds: { x: 0, y: HERO_HEIGHT, width: 833, height: BOTTOM_HEIGHT },
-        action: { type: "uri", label: "ดูดวงแบบไม่โทร", uri: silentModeUrl }
+        action: { type: "message", label: "พิมพ์คุยในแชตนี้", text: "พิมพ์คุยในแชตนี้" }
       },
       {
         bounds: { x: 833, y: HERO_HEIGHT, width: 834, height: BOTTOM_HEIGHT },

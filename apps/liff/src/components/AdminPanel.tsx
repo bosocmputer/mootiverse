@@ -4,6 +4,7 @@ import {
   Eye,
   HardDrive,
   Heart,
+  HeartHandshake,
   Loader2,
   MessageSquare,
   Play,
@@ -50,6 +51,7 @@ interface AdminMemoryStats {
   avgMemoryChars: number;
   maxMemoryChars: number;
   chatLogsTotal: number;
+  companionChatLogsTotal?: number;
   lastCompactedAt: string | null;
 }
 
@@ -102,6 +104,8 @@ interface FeedbackOverview {
   textTotal: number;
   palmPositive?: number;
   palmTotal?: number;
+  companionPositive?: number;
+  companionTotal?: number;
   totalFollowup: number;
   followupAccurate: number;
   followupWaiting: number;
@@ -112,7 +116,7 @@ interface FeedbackOverview {
     sessionId: string;
     userName: string;
     phase: "immediate" | "followup";
-    mode: "voice" | "text" | "palm";
+    mode: "voice" | "text" | "palm" | "companion" | string;
     sentiment: "positive" | "neutral" | "negative";
     reasonTags: string[];
     comment: string | null;
@@ -233,6 +237,11 @@ interface AdminOverviewResponse {
     palmSessionsTotal?: number;
     tarotSessionsTotal?: number;
     disciplineBreakdown?: Record<string, { today: number; total: number }>;
+    companionChatsToday?: number;
+    companionChatsTotal?: number;
+    companionActiveUsers?: number;
+    companionSessionsToday?: number;
+    companionSessionsTotal?: number;
   };
   users: AdminUserItem[];
 }
@@ -273,7 +282,8 @@ function formatThaiTimeOnly(iso: string | null | undefined): string {
 const DISCIPLINE_LABEL: Record<string, string> = {
   tarot: "ไพ่ทาโร่",
   palmistry: "หัตถศาสตร์",
-  palm: "หัตถศาสตร์"
+  palm: "หัตถศาสตร์",
+  companion: "มุมพักใจ (อุ่นใจ)"
 };
 
 const DAILY_STATUS_USER_BADGE: Record<
@@ -341,6 +351,7 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
   const [cleaningPalmStorage, setCleaningPalmStorage] = useState(false);
   const [compactingAllMemory, setCompactingAllMemory] = useState(false);
   const [pruningChatLogs, setPruningChatLogs] = useState(false);
+  const [pruningCompanionLogs, setPruningCompanionLogs] = useState(false);
   const [memoryInspectorUser, setMemoryInspectorUser] = useState<AdminUserItem | null>(null);
   const [memoryDetail, setMemoryDetail] = useState<AdminUserMemoryDetail | null>(null);
   const [loadingMemoryDetail, setLoadingMemoryDetail] = useState(false);
@@ -611,7 +622,7 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
       if (!res.ok || !body?.ok) {
         throw new Error(body?.error || `ส่งการ์ดทดสอบไม่สำเร็จ (${res.status})`);
       }
-      setNotice("ส่งการ์ดดวงประจำวันและสีเสื้อมงคลเข้าแชต LINE ของคุณแล้วนะคะ");
+      setNotice("ส่งการ์ดดวงประจำวันและข้อควรระวังเข้าแชต LINE ของคุณแล้วนะคะ");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -712,6 +723,33 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
     }
   };
 
+  const handlePruneCompanionLogs = async () => {
+    if (!idToken || pruningCompanionLogs) return;
+    setPruningCompanionLogs(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/admin/companion/prune-logs", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${idToken}` }
+      });
+      const body = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        deletedCount?: number;
+        error?: string;
+      } | null;
+      if (!res.ok || !body?.ok) {
+        throw new Error(body?.error || `ล้างแชตมุมพักใจไม่สำเร็จ (${res.status})`);
+      }
+      setNotice(`ล้างแชตมุมพักใจที่เกิน 30 วันแล้ว ${body.deletedCount ?? 0} รายการ (PDPA)`);
+      await loadOverview();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPruningCompanionLogs(false);
+    }
+  };
+
   const handleOpenMemoryInspector = async (user: AdminUserItem) => {
     if (!idToken) return;
     setMemoryInspectorUser(user);
@@ -802,14 +840,14 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
   const retentionToggles = [
     {
       key: "enable_daily_horoscope_push" as const,
-      title: "ดวงประจำวัน + สีเสื้อมงคล (07:30 น.)",
+      title: "ดวงประจำวัน + ข้อควรระวัง (07:30 น.)",
       subtitle: enableDailyPush
-        ? "ส่งการ์ดสีเสื้อ + เลือกไพ่ 3 ใบให้ลูกดวงทุกเช้า (พักอัตโนมัติถ้าเงียบ 5 วัน)"
+        ? "ส่งเฉพาะผู้ที่กดรับ (Opt-in) · พักอัตโนมัติถ้าเงียบ 2 วัน · ไม่เกิน 1 ครั้ง/วัน"
         : "ปิดส่งอัตโนมัติ (ยังพิมพ์ขอในแชตได้)",
       enabled: enableDailyPush,
       patchOn: { enable_daily_horoscope_push: true },
       patchOff: { enable_daily_horoscope_push: false },
-      msgOn: "เปิดส่งดวงประจำวันและสีเสื้อมงคลอัตโนมัติตอนเช้าแล้ว",
+      msgOn: "เปิดระบบส่งดวงประจำวันตอนเช้า (Opt-in) แล้ว",
       msgOff: "ปิดส่งดวงประจำวันอัตโนมัติแล้ว"
     },
     {
@@ -828,7 +866,7 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
       key: "enable_birthday_push" as const,
       title: "การ์ดอวยพรวันเกิด (08:30 น.)",
       subtitle: enableBirthdayPush
-        ? "ส่งการ์ดอวยพรวันเกิดให้ลูกดวงปีละครั้ง"
+        ? "ส่งการ์ดอวยพรวันเกิดให้ผู้ใช้ปีละครั้ง"
         : "ปิดส่งการ์ดอวยพรวันเกิดอัตโนมัติ",
       enabled: enableBirthdayPush,
       patchOn: { enable_birthday_push: true },
@@ -921,7 +959,11 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
     const allUsers = data?.users ?? [];
     const query = userSearch.trim().toLowerCase();
     return allUsers.filter((user) => {
-      if (userFilter === "active_today" && user.sessions_today <= 0) {
+      if (
+        userFilter === "active_today" &&
+        user.sessions_today <= 0 &&
+        user.chats_today <= 0
+      ) {
         return false;
       }
       if (userFilter === "pending_beta" && user.is_beta_allowed) {
@@ -1045,7 +1087,7 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
                 </div>
               </div>
               <div className="rounded-xl border border-[#2E2245] bg-[#140E20] p-3">
-                <div className="text-[11px] text-[#B0A2C6]">ดูดวงวันนี้</div>
+                <div className="text-[11px] text-[#B0A2C6]">รอบสนทนาวันนี้</div>
                 <div className="font-display mt-1 text-xl font-semibold text-[#ECD29E] tabular-nums">
                   {data?.stats.globalSessionsToday ?? data?.stats.sessionsToday ?? "-"}
                   <span className="ml-1 text-xs font-normal text-[#B0A2C6]">
@@ -1057,18 +1099,72 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
 
             {disciplineEntries.length > 0 && (
               <div className="flex flex-wrap gap-1.5">
-                {disciplineEntries.map((item) => (
-                  <span
-                    key={item.slug}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-[#2E2245] bg-[#140E20] px-2.5 py-1 text-[10px] text-[#D9CFE8] tabular-nums"
-                  >
-                    <span className="font-semibold text-[#ECD29E]">{item.label}</span>
-                    <span>วันนี้ {item.today}</span>
-                    <span className="text-[#B0A2C6]">· สะสม {item.total}</span>
-                  </span>
-                ))}
+                {disciplineEntries.map((item) => {
+                  const isCompanion = item.slug === "companion";
+                  return (
+                    <span
+                      key={item.slug}
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] text-[#D9CFE8] tabular-nums ${
+                        isCompanion
+                          ? "border-[#6EC29C]/40 bg-[#0E221D]/70"
+                          : "border-[#2E2245] bg-[#140E20]"
+                      }`}
+                    >
+                      <span
+                        className={`font-semibold ${
+                          isCompanion ? "text-[#9EE3C4]" : "text-[#ECD29E]"
+                        }`}
+                      >
+                        {item.label}
+                      </span>
+                      <span>วันนี้ {item.today}</span>
+                      <span className="text-[#B0A2C6]">· สะสม {item.total}</span>
+                    </span>
+                  );
+                })}
               </div>
             )}
+
+            {/* Ounjai Companion Privacy-Safe KPI Strip */}
+            <div className="rounded-2xl border border-[#6EC29C]/30 bg-[#0E221D]/55 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#9EE3C4]">
+                  <HeartHandshake className="h-3.5 w-3.5 text-[#6EC29C]" />
+                  <span>มุมพักใจ · อุ่นใจ (ภาพรวมจำนวน)</span>
+                </div>
+                <span className="text-[10px] text-[#B0A2C6]">
+                  ไม่แสดงข้อความส่วนตัว (PDPA)
+                </span>
+              </div>
+              <div className="mt-2.5 grid grid-cols-3 gap-2">
+                <div className="rounded-xl bg-[#0B0712]/90 p-2.5">
+                  <div className="text-[10px] text-[#B0A2C6]">แชตอุ่นใจวันนี้</div>
+                  <div className="font-display mt-0.5 text-base font-semibold text-[#6EC29C] tabular-nums">
+                    {data?.stats.companionChatsToday ?? 0}
+                  </div>
+                  <div className="text-[10px] text-[#B0A2C6] tabular-nums">
+                    สะสม {data?.stats.companionChatsTotal ?? 0}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-[#0B0712]/90 p-2.5">
+                  <div className="text-[10px] text-[#B0A2C6]">โทรคุยอุ่นใจวันนี้</div>
+                  <div className="font-display mt-0.5 text-base font-semibold text-[#F5F0FA] tabular-nums">
+                    {data?.stats.companionSessionsToday ?? 0}
+                  </div>
+                  <div className="text-[10px] text-[#B0A2C6] tabular-nums">
+                    สะสม {data?.stats.companionSessionsTotal ?? 0}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-[#0B0712]/90 p-2.5">
+                  <div className="text-[10px] text-[#B0A2C6]">กำลังคุยอุ่นใจ</div>
+                  <div className="font-display mt-0.5 text-base font-semibold text-[#9EE3C4] tabular-nums">
+                    {data?.stats.companionActiveUsers ?? 0}{" "}
+                    <span className="text-[10px] font-normal text-[#B0A2C6]">คน</span>
+                  </div>
+                  <div className="text-[10px] text-[#B0A2C6]">ใน 3 ชม. ล่าสุด</div>
+                </div>
+              </div>
+            </div>
           </section>
 
           {/* Daily Open Tracker Card */}
@@ -1239,7 +1335,7 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
 
             <div className="mt-3.5 space-y-2">
               <div className="flex items-center justify-between text-xs">
-                <span className="text-[#B0A2C6]">เพดานรอบดูดวงรวมทั้งระบบวันนี้</span>
+                <span className="text-[#B0A2C6]">เพดานรอบสนทนารวมทั้งระบบวันนี้</span>
                 <span className="font-medium text-[#ECD29E] tabular-nums">
                   {globalUsed} / {globalLimit} รอบ ({globalPct}%)
                 </span>
@@ -1333,7 +1429,7 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
                 )}
 
                 <p className="text-[11px] leading-relaxed text-[#B0A2C6]">
-                  นับเฉพาะข้อความ Push (เช่น การ์ดสรุปคำทำนายหลังจบดูดวง) ·
+                  นับเฉพาะข้อความ Push (เช่น การ์ดสรุปหลังจบสาย / ดวงเช้า) ·
                   ข้อความตอบกลับอัตโนมัติในแชตไม่เสียโควต้า
                 </p>
               </div>
@@ -1378,7 +1474,8 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
                   <span className="text-xs font-normal text-[#B0A2C6]">คน</span>
                 </div>
                 <div className="mt-0.5 text-[10px] text-[#B0A2C6] tabular-nums">
-                  แชตสะสม {(memStats?.chatLogsTotal ?? 0).toLocaleString()} รายการ
+                  แชตสะสม {(memStats?.chatLogsTotal ?? 0).toLocaleString()} (มุมพักใจ{" "}
+                  {(memStats?.companionChatLogsTotal ?? 0).toLocaleString()})
                 </div>
               </div>
 
@@ -1448,7 +1545,7 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
                   </div>
                   <div className="mt-0.5 text-[11px] text-[#B0A2C6]">
                     {enableFeedbackLearning
-                      ? "เรียนรู้โทนและความละเอียดที่ลูกดวงแต่ละคนชอบจากฟีดแบ็ก"
+                      ? "เรียนรู้โทนและความละเอียดที่ผู้ใช้แต่ละคนชอบจากฟีดแบ็กดูดวง"
                       : "หยุดปรับสไตล์อัตโนมัติจากฟีดแบ็ก"}
                   </div>
                 </div>
@@ -1503,6 +1600,24 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
                 <span>{pruningChatLogs ? "กำลังล้าง..." : "ล้างแชตเก่า (>180 วัน)"}</span>
               </button>
             </div>
+
+            <button
+              type="button"
+              disabled={pruningCompanionLogs || !data}
+              onClick={() => void handlePruneCompanionLogs()}
+              className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#6EC29C]/35 bg-[#0E221D]/70 px-3 py-2 text-xs font-semibold text-[#9EE3C4] transition hover:border-[#6EC29C]/75 disabled:opacity-50"
+            >
+              {pruningCompanionLogs ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <HeartHandshake className="h-3.5 w-3.5 text-[#6EC29C]" />
+              )}
+              <span>
+                {pruningCompanionLogs
+                  ? "กำลังล้างแชตมุมพักใจ..."
+                  : "ล้างแชตมุมพักใจ (>30 วัน) · PDPA"}
+              </span>
+            </button>
           </section>
 
           {/* Users List with Search & Quick Filters */}
@@ -1511,7 +1626,7 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
               <div className="flex items-center gap-2">
                 <Shield className="h-4 w-4 text-[#ECD29E]" />
                 <h2 className="font-display text-base font-semibold text-[#F5F0FA]">
-                  รายชื่อผู้ทดสอบ ({filteredUsers.length}
+                  รายชื่อผู้ใช้ ({filteredUsers.length}
                   {filteredUsers.length !== (data?.users.length ?? 0)
                     ? `/${data?.users.length ?? 0}`
                     : ""}
@@ -1547,7 +1662,7 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
               {(
                 [
                   { id: "all", label: "ทั้งหมด" },
-                  { id: "active_today", label: "ดูดวงวันนี้" },
+                  { id: "active_today", label: "ใช้งานวันนี้" },
                   { id: "pending_beta", label: "รออนุมัติ" },
                   { id: "unopened_daily", label: "ยังไม่เปิดดวงเช้า" }
                 ] as const
@@ -1689,7 +1804,7 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
                                 : "bg-[#0B0712] text-[#F5F0FA]"
                             }`}
                           >
-                            ดูดวง {user.sessions_today}/{sessionLimit}
+                            ดูดวง/โทร {user.sessions_today}/{sessionLimit}
                           </span>
                           <span
                             className={`rounded-full px-2 py-0.5 font-medium ${
@@ -1698,7 +1813,7 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
                                 : "bg-[#0B0712] text-[#B0A2C6]"
                             }`}
                           >
-                            แชต {user.chats_today}/{chatLimit}
+                            แชตรวม {user.chats_today}/{chatLimit}
                           </span>
                         </div>
 
@@ -1770,11 +1885,11 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
             <div className="mt-3.5 flex items-center justify-between gap-3 rounded-xl bg-[#0B0712] p-3">
               <div className="min-w-0">
                 <div className="text-xs font-semibold text-[#F5F0FA]">
-                  เปิดรับผู้ทดสอบใหม่อัตโนมัติ
+                  เปิดรับผู้ใช้ใหม่อัตโนมัติ
                 </div>
                 <div className="mt-0.5 text-[11px] text-[#B0A2C6]">
                   {autoAllow
-                    ? "คนที่แอด LINE ใหม่เข้าคุยและดูดวงได้ทันที"
+                    ? "คนที่แอด LINE ใหม่เข้าดูดวงและคุยกับอุ่นใจได้ทันที"
                     : "ต้องให้แอดมินกดอนุมัติรายคนก่อนใช้งาน"}
                 </div>
               </div>
@@ -1785,7 +1900,7 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
                   void patchSettings(
                     { auto_allow_new_users: !autoAllow },
                     !autoAllow
-                      ? "เปิดรับผู้ทดสอบใหม่อัตโนมัติแล้ว"
+                      ? "เปิดรับผู้ใช้ใหม่อัตโนมัติแล้ว"
                       : "เปลี่ยนเป็นโหมดอนุมัติรายคนแล้ว"
                   )
                 }
@@ -1802,7 +1917,7 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
             {/* Daily Quota Steppers */}
             <div className="mt-3 grid grid-cols-2 gap-2.5">
               <div className="rounded-xl bg-[#0B0712] p-3">
-                <div className="text-[11px] text-[#B0A2C6]">ดูดวงต่อคน/วัน</div>
+                <div className="text-[11px] text-[#B0A2C6]">รอบโทร/ดูดวงต่อคน/วัน</div>
                 <div className="mt-2 flex items-center justify-between">
                   <button
                     type="button"
@@ -1865,7 +1980,7 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
                   เพดานรวมทั้งระบบ/วัน (Global Cap)
                 </div>
                 <div className="mt-0.5 text-[11px] text-[#B0A2C6]">
-                  จำกัดรอบดูดวงรวมทุกคนต่อวันเพื่อคุมงบ AI API
+                  จำกัดรอบสนทนารวมทุกคนต่อวันเพื่อคุมงบ AI API
                 </div>
               </div>
               <div className="flex shrink-0 items-center gap-2">
@@ -1929,6 +2044,9 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
               <p className="mt-1 text-[11px] text-[#B0A2C6]">
                 แตะเลือกเสียงเพื่อบันทึกและฟังตัวอย่างได้ทันที
                 หรือกดปุ่มเล่นเพื่อทดลองฟังก่อน
+              </p>
+              <p className="mt-0.5 text-[10px] text-[#8E80A8]">
+                เสียงเฉพาะตัว: คำออย (ค่าเริ่มต้นด้านบน) · เซีย (Kore) · อุ่นใจ (Vindemiatrix)
               </p>
               <div className="mt-2.5 grid grid-cols-2 gap-2">
                 {(data?.voiceOptions ?? FALLBACK_VOICE_OPTIONS).map((v) => {
@@ -2001,7 +2119,7 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
                   </div>
                   <div className="mt-0.5 text-[11px] text-[#B0A2C6]">
                     {affectiveDialog
-                      ? "เซีย (Seer) ปรับน้ำเสียงอารมณ์ตามเสียงผู้พูดและบริบท"
+                      ? "ปรับน้ำเสียงตามอารมณ์และบริบทในห้องคุยสดทุกห้อง (คำออย · เซีย · อุ่นใจ)"
                       : "โทนเสียงนิ่งสม่ำเสมอ"}
                   </div>
                 </div>
@@ -2034,7 +2152,7 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
               <div className="flex items-center gap-2">
                 <Bell className="h-4 w-4 text-[#ECD29E]" />
                 <h2 className="font-display text-base font-semibold text-[#F5F0FA]">
-                  ดูแลลูกดวงอัตโนมัติ (LINE Retention)
+                  ดูแลผู้ใช้อัตโนมัติ (LINE Retention)
                 </h2>
               </div>
             </div>
@@ -2115,7 +2233,7 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
             <div className="flex items-center gap-2">
               <Heart className="h-4 w-4 text-[#ECD29E]" />
               <h2 className="font-display text-base font-semibold text-[#F5F0FA]">
-                เสียงสะท้อนลูกดวง (Feedback)
+                เสียงสะท้อนผู้ใช้ (Feedback)
               </h2>
             </div>
 
@@ -2154,14 +2272,15 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
                       </div>
                     </div>
                     <div className="rounded-xl bg-[#0B0712] p-2.5">
-                      <div className="text-[10px] text-[#B0A2C6]">เสียง / พิมพ์ / มือ</div>
-                      <div className="font-display mt-1 text-sm font-semibold text-[#F5F0FA] tabular-nums">
+                      <div className="text-[10px] text-[#B0A2C6]">เสียง / พิมพ์ / มือ / พักใจ</div>
+                      <div className="font-display mt-1 text-xs font-semibold text-[#F5F0FA] tabular-nums">
                         {fb?.voicePositive ?? 0}/{fb?.voiceTotal ?? 0} ·{" "}
                         {fb?.textPositive ?? 0}/{fb?.textTotal ?? 0} ·{" "}
-                        {fb?.palmPositive ?? 0}/{fb?.palmTotal ?? 0}
+                        {fb?.palmPositive ?? 0}/{fb?.palmTotal ?? 0} ·{" "}
+                        {fb?.companionPositive ?? 0}/{fb?.companionTotal ?? 0}
                       </div>
                       <div className="mt-0.5 text-[10px] text-[#B0A2C6]">
-                        ตรงใจแยกโหมด
+                        ผลตอบรับแยกโหมด
                       </div>
                     </div>
                   </div>
@@ -2191,14 +2310,22 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
                               {item.userName}
                             </span>
                             <div className="flex shrink-0 items-center gap-1.5 text-[10px]">
-                              <span className="rounded-full bg-[#1E1530] px-2 py-0.5 text-[#B0A2C6]">
+                              <span
+                                className={`rounded-full px-2 py-0.5 ${
+                                  item.mode === "companion"
+                                    ? "bg-[#10221C] text-[#9EE3C4]"
+                                    : "bg-[#1E1530] text-[#B0A2C6]"
+                                }`}
+                              >
                                 {item.phase === "followup"
                                   ? "เช็ก 5 วัน"
-                                  : item.mode === "palm"
-                                    ? "ดูลายมือ"
-                                    : item.mode === "text"
-                                      ? "พิมพ์ถาม"
-                                      : "คุยเสียง"}
+                                  : item.mode === "companion"
+                                    ? "มุมพักใจ"
+                                    : item.mode === "palm"
+                                      ? "ดูลายมือ"
+                                      : item.mode === "text"
+                                        ? "พิมพ์ถาม"
+                                        : "คุยเสียง"}
                               </span>
                               <span
                                 className={`rounded-full px-2 py-0.5 font-medium ${
@@ -2212,12 +2339,18 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
                                 {item.sentiment === "positive"
                                   ? item.phase === "followup"
                                     ? "ตรงตามคำทำนาย"
-                                    : "ตรงใจ"
+                                    : item.mode === "companion"
+                                      ? "สบายใจขึ้น"
+                                      : "ตรงใจ"
                                   : item.sentiment === "neutral"
                                     ? item.phase === "followup"
                                       ? "รอดูผล"
-                                      : "กลางๆ"
-                                    : "ยังไม่ตรง"}
+                                      : item.mode === "companion"
+                                        ? "พอใช้ได้"
+                                        : "กลางๆ"
+                                    : item.mode === "companion"
+                                      ? "ยังไม่ค่อยช่วย"
+                                      : "ยังไม่ตรง"}
                               </span>
                             </div>
                           </div>
@@ -2236,7 +2369,7 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
                     </div>
                   ) : (
                     <p className="mt-3 text-center text-[11px] text-[#B0A2C6]">
-                      ยังไม่มีเสียงสะท้อนจากลูกดวง
+                      ยังไม่มีเสียงสะท้อนจากผู้ใช้
                     </p>
                   )}
                 </>

@@ -744,6 +744,218 @@ export async function revealDailyHoroscopeCardForUser(params: {
   };
 }
 
+export { parseDateInfo };
+
+export interface PersonalizedDailyCaution {
+  title: string;
+  caution: string;
+  actionTip: string;
+  sourceTags: string[];
+}
+
+const THAI_DAILY_ASTRO_CAUTIONS: ReadonlyArray<{
+  caution: string;
+  actionTip: string;
+}> = [
+  {
+    caution:
+      "ระวังคำพูดหรือการตอบกลับเร็วเกินไปในเรื่องงานและความสัมพันธ์ จนอีกฝ่ายตีความเจตนาคลาดเคลื่อน",
+    actionTip: "เว้นจังหวะฟังให้จบก่อนตอบ 10 วินาที แล้วค่อยสรุปประเด็นสำคัญเป็นลายลักษณ์อักษร"
+  },
+  {
+    caution:
+      "ระวังตัวเลข เอกสารสำคัญ หรือค่าใช้จ่ายแฝงที่กดจ่ายตามความเคยชินโดยไม่ทันเช็กรายละเอียด",
+    actionTip: "ตรวจยอดเงิน วันครบกำหนด และเงื่อนไขข้อความสำคัญซ้ำอีก 1 รอบก่อนยืนยันทุกครั้ง"
+  },
+  {
+    caution:
+      "ระวังความเร่งรีบเรื่องการเดินทาง เวลานัดหมาย หรือของใช้จำเป็นตกหล่นเพราะจัดเวลาติดกันเกินไป",
+    actionTip: "เผื่อเวลาเดินทางเพิ่ม 15-20 นาที และเช็กกุญแจ มือถือ เอกสารก่อนออกจากบ้าน"
+  },
+  {
+    caution:
+      "ระวังการรับภาระหรืออาสาช่วยงานแทนคนอื่นจนดึงพลังและเวลาของตัวเองไปหมด",
+    actionTip: "จัดลำดับ 3 งานหลักที่ต้องจบให้ได้ก่อน เรื่องนอกเหนือจากนี้ค่อยตอบรับเมื่อมีเวลาเหลือจริง"
+  },
+  {
+    caution:
+      "ระวังการเก็บคำพูดหรือท่าทีของคนใกล้ตัวมาคิดวนซ้ำ จนบั่นทอนความมั่นใจและโฟกัสของตัวเอง",
+    actionTip: "แยกข้อเท็จจริงออกจากความกังวล แล้วคุยถามตรงๆ ด้วยน้ำเสียงนุ่มนวลแทนการคาดเดา"
+  },
+  {
+    caution:
+      "ระวังการตัดสินใจเร็วเกินไปเรื่องการเงิน การลงทุน หรือข้อตกลงที่ดูเร่งรัดให้รีบปิดดีลวันนี้",
+    actionTip: "ขอเวลาคิดทบทวนอย่างน้อย 1 คืนหรือปรึกษาคนที่ไว้ใจก่อนลงนามหรือโอนเงิน"
+  },
+  {
+    caution:
+      "ระวังความล้าสะสมจากการพักผ่อนน้อยหรือจ้องจอนาน จนสมาธิหลุดและหงุดหงิดกับเรื่องจุกจิกง่าย",
+    actionTip: "พักสายตาทุก 1 ชั่วโมง ดื่มน้ำเปล่าให้พอ และเข้านอนให้เร็วขึ้นกว่าปกติ 30 นาที"
+  }
+];
+
+function trimAtWord(text: string, maxLen: number): string {
+  const clean = cleanPlainText(text);
+  if (clean.length <= maxLen) return clean;
+  return `${clean.slice(0, Math.max(0, maxLen - 3)).trim()}...`;
+}
+
+export function buildPersonalizedDailyCaution(input: {
+  dateInfo: BangkokDateInfo;
+  nickname?: string | null;
+  astrology?: ThaiAstrologyInfo | null;
+  palmSummary?: { headline: string; caution?: string | null } | null;
+  tarotSummary?: { headline?: string | null; caution?: string | null } | null;
+  topTopicSummary?: string | null;
+  upcomingEvent?: { title: string; eventDateTh: string; daysUntil: number } | null;
+  isWeekly?: boolean;
+}): PersonalizedDailyCaution {
+  const cleanNick = input.nickname?.trim();
+  const who = cleanNick ? `คุณ${cleanNick}` : "คุณ";
+  const prefix = input.isWeekly ? "สัปดาห์นี้" : "วันนี้";
+  const title = `${prefix}${who} ระวังเรื่องนี้เป็นพิเศษ`;
+
+  const sourceTags: string[] = [];
+  const baseIdx = input.astrology
+    ? (input.astrology.weekdayIndex + input.dateInfo.weekdayIndex) % THAI_DAILY_ASTRO_CAUTIONS.length
+    : input.dateInfo.weekdayIndex % THAI_DAILY_ASTRO_CAUTIONS.length;
+  const baseEntry = THAI_DAILY_ASTRO_CAUTIONS[baseIdx] ?? THAI_DAILY_ASTRO_CAUTIONS[0]!;
+
+  if (input.astrology) {
+    sourceTags.push(`พื้นดวง${input.astrology.dayOfWeekTh}`);
+  } else {
+    sourceTags.push(`จังหวะดวง${input.dateInfo.weekdayTh}`);
+  }
+
+  const palmCaution = input.palmSummary?.caution ? cleanPlainText(input.palmSummary.caution) : "";
+  const tarotCaution = input.tarotSummary?.caution ? cleanPlainText(input.tarotSummary.caution) : "";
+  const topicText = input.topTopicSummary ? cleanPlainText(input.topTopicSummary) : "";
+
+  let caution = baseEntry.caution;
+  let actionTip = baseEntry.actionTip;
+
+  if (input.upcomingEvent && input.upcomingEvent.daysUntil >= 0 && input.upcomingEvent.daysUntil <= 3) {
+    sourceTags.push("นัดสำคัญที่กำลังมาถึง");
+    const dayHint =
+      input.upcomingEvent.daysUntil === 0
+        ? "วันนี้"
+        : input.upcomingEvent.daysUntil === 1
+          ? "พรุ่งนี้"
+          : `อีก ${input.upcomingEvent.daysUntil} วัน (${input.upcomingEvent.eventDateTh})`;
+    caution = trimAtWord(
+      `ช่วงเตรียมตัวเรื่อง "${input.upcomingEvent.title}" (${dayHint}) ระวังความเร่งรีบจนตกหล่นรายละเอียดสำคัญ หรือเผลอกดดันตัวเองเกินพอดี`,
+      220
+    );
+    actionTip = trimAtWord(
+      `จัดเตรียมเอกสาร ข้อความ หรือแผนสำรองให้เสร็จล่วงหน้า แล้วพักใจให้โปร่งก่อนถึงเวลาจริง`,
+      140
+    );
+  } else if (palmCaution) {
+    sourceTags.push("ลายมือล่าสุด");
+    caution = trimAtWord(
+      `${baseEntry.caution} โดยเฉพาะจุดพื้นฐานในลายมือที่เตือนเรื่อง${palmCaution.replace(/^ระวัง/, "")}`,
+      220
+    );
+  } else if (tarotCaution) {
+    sourceTags.push("ไพ่ล่าสุด");
+    caution = trimAtWord(
+      `${baseEntry.caution} ควบคู่กับคำเตือนจากไพ่รอบก่อนให้ระวัง${tarotCaution.replace(/^ระวัง/, "")}`,
+      220
+    );
+  } else if (topicText) {
+    sourceTags.push("เรื่องที่กำลังโฟกัส");
+    const shortTopic = trimAtWord(topicText, 55);
+    caution = trimAtWord(
+      `เกี่ยวกับเรื่องที่โฟกัสอยู่ (${shortTopic}) ช่วงนี้${baseEntry.caution}`,
+      220
+    );
+  }
+
+  if (input.isWeekly && input.astrology?.meritSuggestionTh && !input.upcomingEvent) {
+    actionTip = trimAtWord(
+      `${baseEntry.actionTip} · เสริมจังหวะสัปดาห์ด้วย: ${input.astrology.meritSuggestionTh}`,
+      140
+    );
+  }
+
+  return {
+    title,
+    caution,
+    actionTip,
+    sourceTags: Array.from(new Set(sourceTags)).slice(0, 3)
+  };
+}
+
+export async function getPersonalizedDailyCautionForUser(
+  lineUserId: string,
+  opts?: { dateIso?: string; isWeekly?: boolean }
+): Promise<PersonalizedDailyCaution> {
+  const dateInfo = opts?.dateIso ? parseDateInfo(opts.dateIso) : getBangkokDateInfo();
+  const [user, lastReadings] = await Promise.all([
+    ensureUser(lineUserId).catch(() => null),
+    getLatestReadingsByDiscipline(lineUserId).catch(() => ({
+      palmistry: null,
+      tarot: null,
+      byDiscipline: {}
+    }))
+  ]);
+
+  const astrology = computeThaiAstrology(user?.birth_date ?? null);
+  let topTopicSummary: string | null = null;
+  let upcomingEvent: { title: string; eventDateTh: string; daysUntil: number } | null = null;
+
+  if (user && !user.memory_opt_out) {
+    const memoryState = normalizeMemoryState(
+      user.memory_state,
+      user.profile_summary,
+      dateInfo.dateIso
+    );
+    const topTopic = memoryState.activeTopics[0];
+    if (topTopic?.summary) {
+      topTopicSummary = topTopic.summary;
+    }
+
+    const todayMs = Date.UTC(dateInfo.year, dateInfo.month - 1, dateInfo.day);
+    let nearestDays = Infinity;
+    for (const ev of memoryState.upcomingEvents) {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ev.eventDate.trim());
+      if (!m) continue;
+      const evMs = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+      const diffDays = Math.round((evMs - todayMs) / (24 * 60 * 60 * 1000));
+      if (diffDays >= 0 && diffDays <= 3 && diffDays < nearestDays) {
+        nearestDays = diffDays;
+        const evInfo = parseDateInfo(ev.eventDate);
+        upcomingEvent = {
+          title: ev.title,
+          eventDateTh: evInfo.formattedDateTh,
+          daysUntil: diffDays
+        };
+      }
+    }
+  }
+
+  return buildPersonalizedDailyCaution({
+    dateInfo,
+    nickname: user?.nickname ?? null,
+    astrology,
+    palmSummary: lastReadings.palmistry
+      ? {
+          headline: lastReadings.palmistry.headline,
+          caution: lastReadings.palmistry.caution
+        }
+      : null,
+    tarotSummary: lastReadings.tarot
+      ? {
+          headline: lastReadings.tarot.headline,
+          caution: lastReadings.tarot.caution
+        }
+      : null,
+    topTopicSummary,
+    upcomingEvent,
+    isWeekly: opts?.isWeekly
+  });
+}
+
 /**
  * Fetches or generates a personalized daily tarot card and lucky shirt colors
  * unique to a given LINE user and Bangkok date.

@@ -5,6 +5,7 @@ import {
   Check,
   CheckCircle2,
   Hand,
+  HeartHandshake,
   History,
   Layers,
   LogIn,
@@ -20,7 +21,7 @@ import {
   X
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import type { ShareCardData, ShareDailyColors } from "../lib/share-card-canvas";
+import type { ShareCardData } from "../lib/share-card-canvas";
 import { getFortuneTeller } from "../lib/tellers";
 import { MysticLoadingOverlay } from "./MysticLoadingOverlay";
 import { ShareCardModal } from "./ShareCardModal";
@@ -88,16 +89,16 @@ interface DailyHoroscopeApiResponse {
     dailyMessage: string;
     dailyCaution?: string | null;
     luckyTip: string;
-    luckyColors: ShareDailyColors;
-    luckyColorsTitle: string;
-    isPersonalizedColors: boolean;
   } | null;
   dateInfo: {
     formattedDateTh: string;
   };
-  luckyColors: ShareDailyColors;
-  luckyColorsTitle: string;
-  isPersonalizedColors: boolean;
+  personalCaution?: {
+    title: string;
+    caution: string;
+    actionTip: string;
+    sourceTags: string[];
+  } | null;
   nickname: string | null;
   astrology: ThaiAstrologyInfo | null;
 }
@@ -441,7 +442,7 @@ export function HistoryPanel({
   onLogin
 }: HistoryPanelProps) {
   const [activeSection, setActiveSection] = useState<"diary" | "journey" | "settings">("diary");
-  const [diaryFilter, setDiaryFilter] = useState<"all" | "palmistry" | "tarot">("all");
+  const [diaryFilter, setDiaryFilter] = useState<"all" | "palmistry" | "tarot" | "companion">("all");
   const [data, setData] = useState<HistoryResponse | null>(null);
   const [dailyData, setDailyData] = useState<DailyHoroscopeApiResponse | null>(null);
   const [shareData, setShareData] = useState<ShareCardData | null>(null);
@@ -511,10 +512,8 @@ export function HistoryPanel({
         orientationLabel: h.orientationLabel,
         imageFilename: h.imageFilename,
         dailyMessage: h.dailyMessage,
-        dailyCaution: h.dailyCaution ?? null,
+        dailyCaution: h.dailyCaution ?? dailyData.personalCaution?.caution ?? null,
         luckyTip: h.luckyTip,
-        luckyColorsTitle: h.luckyColorsTitle,
-        luckyColors: h.luckyColors,
         tellerName: "Mootiverse · จักรวาลแห่งโชคชะตา"
       });
       onConsumedShareDaily?.();
@@ -696,7 +695,7 @@ export function HistoryPanel({
             }
           : prev
       );
-      setProfileNotice("บันทึกข้อมูลลูกดวงเรียบร้อยแล้ว หมอดูจะใช้อ้างอิงในรอบถัดไปค่ะ");
+      setProfileNotice("บันทึกข้อมูลส่วนตัวเรียบร้อยแล้ว หมอดูและอุ่นใจจะใช้เรียกชื่อคุณได้ถูกต้องค่ะ");
       void loadHistory();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -986,16 +985,25 @@ export function HistoryPanel({
   const memoryOptOut = Boolean(data?.user.memory_opt_out);
   const hasStructuredMemory = Boolean(memState);
   const sessions = data?.sessions ?? [];
-  const hasPalmSessions = sessions.some(
-    (s) => s.reading_type === "palmistry" || Boolean(s.palm_analysis)
-  );
+  const isCompanionSessionItem = (s: HistorySessionItem) =>
+    s.reading_type === "companion" || s.fortune_teller_id === "ounjai";
+  const isPalmSessionItem = (s: HistorySessionItem) =>
+    s.reading_type === "palmistry" || Boolean(s.palm_analysis);
+  const hasPalmSessions = sessions.some(isPalmSessionItem);
+  const hasCompanionSessions = sessions.some(isCompanionSessionItem);
   const hasTarotSessions = sessions.some(
-    (s) => s.reading_type !== "palmistry" && !s.palm_analysis
+    (s) => !isCompanionSessionItem(s) && !isPalmSessionItem(s)
   );
+  const diaryCategoryCount = [
+    hasPalmSessions,
+    hasTarotSessions,
+    hasCompanionSessions
+  ].filter(Boolean).length;
   const filteredSessions = sessions.filter((s) => {
     if (diaryFilter === "all") return true;
-    const isPalm = s.reading_type === "palmistry" || Boolean(s.palm_analysis);
-    return diaryFilter === "palmistry" ? isPalm : !isPalm;
+    if (diaryFilter === "palmistry") return isPalmSessionItem(s);
+    if (diaryFilter === "companion") return isCompanionSessionItem(s);
+    return !isPalmSessionItem(s) && !isCompanionSessionItem(s);
   });
   const journeyAttentionCount = openPredictions.length + upcomingEvents.length;
   const hasAnyMemoryItems =
@@ -1009,7 +1017,11 @@ export function HistoryPanel({
   const handleShareJourneyCard = () => {
     const latestPalm = sessions.find((s) => s.reading_type === "palmistry" && s.palm_analysis);
     const latestTarot = sessions.find(
-      (s) => s.reading_type !== "palmistry" && (s.ai_summary || (s.cards_drawn?.cards?.length ?? 0) > 0)
+      (s) =>
+        !isCompanionSessionItem(s) &&
+        s.reading_type !== "palmistry" &&
+        !s.palm_analysis &&
+        (s.ai_summary || (s.cards_drawn?.cards?.length ?? 0) > 0)
     );
     const latestPalmHeadline =
       latestPalm?.palm_analysis?.headline?.trim() || null;
@@ -1188,14 +1200,14 @@ export function HistoryPanel({
       {/* ==================== TAB 1: บันทึกดวง (Daily + Diary) ==================== */}
       {activeSection === "diary" && (
         <div className="space-y-6">
-          {/* Daily Horoscope & Personalized Shirt Colors Card (Flat 1-layer card) */}
+          {/* Daily Horoscope & Personalized Daily Caution Card (Flat 1-layer card) */}
           {dailyData && (
             <section className="rounded-2xl border border-[#2E2245] bg-[#140E20] p-4">
               <div className="flex items-baseline justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Sun className="h-4 w-4 shrink-0 text-[#ECD29E]" />
                   <h3 className="font-display text-base font-semibold text-[#F5F0FA]">
-                    {dailyData.luckyColorsTitle || "สีเสื้อมงคลประจำวัน"}
+                    ดวงประจำวัน &amp; ข้อควรระวัง
                   </h3>
                 </div>
                 <span className="shrink-0 text-[11px] text-[#B0A2C6]">
@@ -1203,42 +1215,40 @@ export function HistoryPanel({
                 </span>
               </div>
 
-              <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
-                {[
-                  { label: "การงาน", val: dailyData.luckyColors.work, dot: dailyData.luckyColors.workHex, avoid: false },
-                  { label: "การเงิน", val: dailyData.luckyColors.money, dot: dailyData.luckyColors.moneyHex, avoid: false },
-                  { label: "เมตตา/รัก", val: dailyData.luckyColors.love, dot: dailyData.luckyColors.loveHex, avoid: false },
-                  { label: "ควรเลี่ยง", val: dailyData.luckyColors.avoid, dot: dailyData.luckyColors.avoidHex, avoid: true }
-                ].map((row) => (
-                  <div
-                    key={row.label}
-                    className="flex items-center gap-2.5 rounded-xl bg-[#0B0712]/70 px-3 py-2"
-                  >
-                    <span
-                      className="h-2.5 w-2.5 shrink-0 rounded-full"
-                      style={{ backgroundColor: row.dot }}
-                    />
-                    <div className="min-w-0">
-                      <div className="text-[11px] text-[#B0A2C6]">{row.label}</div>
-                      <div
-                        className={`text-xs font-semibold leading-snug ${
-                          row.avoid ? "text-[#E07A85]" : "text-[#F5F0FA]"
-                        }`}
-                      >
-                        {row.val}
-                      </div>
-                    </div>
+              {dailyData.personalCaution && (
+                <div className="mt-3 rounded-xl border border-[#D97706]/50 bg-[#241709]/80 p-3.5">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#FBBF24]">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    <span>{dailyData.personalCaution.title}</span>
                   </div>
-                ))}
-              </div>
+                  <p className="mt-1.5 text-xs leading-relaxed text-[#FEF3C7]">
+                    {dailyData.personalCaution.caution}
+                  </p>
+                  <p className="mt-2 border-t border-[#5B3B12] pt-2 text-[11px] leading-relaxed text-[#ECD29E]">
+                    แนวทางรับมือ: {dailyData.personalCaution.actionTip}
+                  </p>
+                  {dailyData.personalCaution.sourceTags.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {dailyData.personalCaution.sourceTags.map((tag) => (
+                        <span
+                          key={tag}
+                          className="rounded-full bg-[#0B0712]/70 px-2 py-0.5 text-[10px] text-[#B0A2C6]"
+                        >
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
-              {!dailyData.isPersonalizedColors && (
+              {!dailyData.astrology && (
                 <button
                   type="button"
                   onClick={() => setActiveSection("settings")}
                   className="mt-2.5 text-left text-[11px] text-[#B8A3E3] underline-offset-4 hover:text-[#ECD29E] hover:underline"
                 >
-                  เพิ่มวันเกิด พ.ศ. ในแท็บตั้งค่า เพื่อดูสีเสื้อมงคลเฉพาะวันเกิดคุณ
+                  เพิ่มวันเกิด พ.ศ. ในแท็บตั้งค่า เพื่อให้คำเตือนตรงพื้นดวงของคุณมากขึ้น
                 </button>
               )}
 
@@ -1275,10 +1285,8 @@ export function HistoryPanel({
                         orientationLabel: h.orientationLabel,
                         imageFilename: h.imageFilename,
                         dailyMessage: h.dailyMessage,
-                        dailyCaution: h.dailyCaution ?? null,
+                        dailyCaution: h.dailyCaution ?? dailyData.personalCaution?.caution ?? null,
                         luckyTip: h.luckyTip,
-                        luckyColorsTitle: h.luckyColorsTitle,
-                        luckyColors: h.luckyColors,
                         tellerName: "Mootiverse · จักรวาลแห่งโชคชะตา"
                       });
                     }}
@@ -1307,28 +1315,33 @@ export function HistoryPanel({
                 </span>
               </div>
 
-              {hasPalmSessions && hasTarotSessions && (
-                <div className="flex items-center gap-1 text-[11px]">
+              {diaryCategoryCount >= 2 && (
+                <div className="flex flex-wrap items-center gap-1 text-[11px]">
                   {(
                     [
-                      { id: "all", label: "ทั้งหมด" },
-                      { id: "palmistry", label: "ลายมือ" },
-                      { id: "tarot", label: "ไพ่ทาโรต์" }
+                      { id: "all" as const, label: "ทั้งหมด", show: true },
+                      { id: "palmistry" as const, label: "ลายมือ", show: hasPalmSessions },
+                      { id: "tarot" as const, label: "ไพ่ทาโรต์", show: hasTarotSessions },
+                      { id: "companion" as const, label: "มุมพักใจ", show: hasCompanionSessions }
                     ] as const
-                  ).map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setDiaryFilter(tab.id)}
-                      className={`rounded-full px-2.5 py-1 font-medium transition ${
-                        diaryFilter === tab.id
-                          ? "bg-[#2E2245] text-[#ECD29E]"
-                          : "text-[#B0A2C6] hover:text-[#F5F0FA]"
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
+                  )
+                    .filter((tab) => tab.show)
+                    .map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setDiaryFilter(tab.id)}
+                        className={`rounded-full px-2.5 py-1 font-medium transition ${
+                          diaryFilter === tab.id
+                            ? tab.id === "companion"
+                              ? "bg-[#10221C] text-[#9EE3C4]"
+                              : "bg-[#2E2245] text-[#ECD29E]"
+                            : "text-[#B0A2C6] hover:text-[#F5F0FA]"
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
                 </div>
               )}
             </div>
@@ -1340,15 +1353,17 @@ export function HistoryPanel({
             ) : !data || filteredSessions.length === 0 ? (
               <div className="rounded-2xl border border-[#2E2245] bg-[#140E20] p-6 text-center text-xs text-[#B0A2C6]">
                 {sessions.length === 0
-                  ? "ยังไม่มีบันทึกการดูดวงของคุณ เริ่มดูดวงกับหมอดูคำออยหรือเซียได้เลยค่ะ"
+                  ? "ยังไม่มีบันทึกในสมุดของคุณ เริ่มดูดวงกับหมอดูคำออย/เซีย หรือคุยกับอุ่นใจได้เลยค่ะ"
                   : "ไม่พบบันทึกในหมวดนี้"}
               </div>
             ) : (
               <div className="divide-y divide-[#2E2245]">
                 {filteredSessions.map((item) => {
                   const sessionTeller = getFortuneTeller(item.fortune_teller_id);
+                  const isCompanion = isCompanionSessionItem(item);
                   const isPalmistry =
-                    item.reading_type === "palmistry" || Boolean(item.palm_analysis);
+                    !isCompanion &&
+                    (item.reading_type === "palmistry" || Boolean(item.palm_analysis));
                   const palm = item.palm_analysis ?? null;
                   const statusMeta = STATUS_LABEL[item.status] ?? {
                     label: item.status,
@@ -1376,6 +1391,12 @@ export function HistoryPanel({
                             : ""}
                         </span>
                         <div className="flex shrink-0 items-center gap-1.5">
+                          {isCompanion && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[#10221C] px-2.5 py-0.5 text-[10px] font-medium text-[#9EE3C4]">
+                              <HeartHandshake className="h-3 w-3" />
+                              มุมพักใจ · อุ่นใจ
+                            </span>
+                          )}
                           {isPalmistry && (
                             <span className="inline-flex items-center gap-1 rounded-full bg-[#1E1530] px-2.5 py-0.5 text-[10px] font-medium text-[#ECD29E]">
                               <Hand className="h-3 w-3" />
@@ -1536,9 +1557,19 @@ export function HistoryPanel({
                       )}
 
                       {displayAdvice && (
-                        <div className="mt-3 rounded-xl bg-[#140E20] px-3.5 py-3">
-                          <div className="text-xs font-semibold text-[#ECD29E]">
-                            คำแนะนำจาก{sessionTeller.name}
+                        <div
+                          className={`mt-3 rounded-xl px-3.5 py-3 ${
+                            isCompanion
+                              ? "border border-[#6EC29C]/25 bg-[#0E221D]/70"
+                              : "bg-[#140E20]"
+                          }`}
+                        >
+                          <div
+                            className={`text-xs font-semibold ${
+                              isCompanion ? "text-[#6EC29C]" : "text-[#ECD29E]"
+                            }`}
+                          >
+                            {isCompanion ? "กำลังใจจากอุ่นใจ" : `คำแนะนำจาก${sessionTeller.name}`}
                           </div>
                           <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-[#F5F0FA]">
                             {displayAdvice}
@@ -1546,8 +1577,8 @@ export function HistoryPanel({
                         </div>
                       )}
 
-                      {/* Share 9:16 + Retrospective Accuracy Rating */}
-                      {(cards.length > 0 || displayOverview || isPalmistry) && (
+                      {/* Share 9:16 + Retrospective Accuracy Rating (hidden for companion sessions) */}
+                      {!isCompanion && (cards.length > 0 || displayOverview || isPalmistry) && (
                         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 pt-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <button

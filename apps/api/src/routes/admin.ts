@@ -9,7 +9,10 @@ import {
   setUserBetaAllowed,
   updateAppSettings
 } from "../services/admin.js";
-import { pruneOldChatLogs } from "../services/memory.js";
+import {
+  pruneCompanionChatLogs,
+  pruneOldChatLogs
+} from "../services/memory.js";
 import {
   compactUserMemory,
   runMemoryCompactionBatch
@@ -251,5 +254,19 @@ adminRoutes.post("/admin/memory/prune-logs", async (c) => {
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return c.json({ error: `ล้างประวัติแชตเก่าไม่สำเร็จ: ${msg}` }, 500);
+  }
+});
+
+adminRoutes.post("/admin/companion/prune-logs", async (c) => {
+  try {
+    const deletedCount = await pruneCompanionChatLogs(30);
+    return c.json({
+      ok: true,
+      deletedCount,
+      retentionDays: 30
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return c.json({ error: `ล้างแชตมุมพักใจไม่สำเร็จ: ${msg}` }, 500);
   }
 });

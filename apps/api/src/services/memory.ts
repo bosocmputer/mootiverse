@@ -84,6 +84,9 @@ export interface UserRecord {
   sessions_since_compaction?: number;
   last_compacted_at?: string | null;
   memory_opt_out?: boolean;
+  active_chat_mode?: string | null;
+  companion_mode_updated_at?: string | null;
+  companion_turn_count?: number | null;
 }
 
 export interface ChatLogRow {
@@ -1062,7 +1065,10 @@ export async function ensureUser(lineUserId: string): Promise<UserRecord> {
        memory_version,
        sessions_since_compaction,
        last_compacted_at::text as last_compacted_at,
-       memory_opt_out
+       memory_opt_out,
+       active_chat_mode,
+       companion_mode_updated_at::text as companion_mode_updated_at,
+       companion_turn_count
      from public.users
      where line_user_id = $1`,
     [lineUserId]
@@ -1073,6 +1079,54 @@ export async function ensureUser(lineUserId: string): Promise<UserRecord> {
     throw new Error(`Failed to load or create user ${lineUserId}`);
   }
   return row;
+}
+
+export const COMPANION_MODE_TTL_MS = 3 * 60 * 60 * 1000;
+
+export function isCompanionModeActive(
+  user: Pick<UserRecord, "active_chat_mode" | "companion_mode_updated_at">,
+  nowMs = Date.now()
+): boolean {
+  if (user.active_chat_mode !== "ounjai") return false;
+  const rawTs = user.companion_mode_updated_at;
+  if (!rawTs) return false;
+  const parsedMs = Date.parse(rawTs);
+  if (!Number.isFinite(parsedMs)) return false;
+  return nowMs - parsedMs <= COMPANION_MODE_TTL_MS;
+}
+
+export async function setUserChatMode(
+  lineUserId: string,
+  mode: "default" | "ounjai",
+  options?: { resetTurnCount?: boolean; incrementTurnCount?: boolean }
+): Promise<void> {
+  const pool = getPool();
+  if (mode === "ounjai") {
+    const turnSql = options?.resetTurnCount
+      ? "0"
+      : options?.incrementTurnCount
+        ? "coalesce(companion_turn_count, 0) + 1"
+        : "coalesce(companion_turn_count, 0)";
+    await pool.query(
+      `update public.users
+       set active_chat_mode = 'ounjai',
+           companion_mode_updated_at = now(),
+           companion_turn_count = ${turnSql},
+           updated_at = now()
+       where line_user_id = $1`,
+      [lineUserId]
+    );
+    return;
+  }
+
+  await pool.query(
+    `update public.users
+     set active_chat_mode = 'default',
+         companion_turn_count = 0,
+         updated_at = now()
+     where line_user_id = $1`,
+    [lineUserId]
+  );
 }
 
 export async function getDailyChatCount(lineUserId: string): Promise<number> {
@@ -1092,18 +1146,22 @@ export async function getDailyChatCount(lineUserId: string): Promise<number> {
   return res.rows[0]?.count ?? 0;
 }
 
+export type ChatLogMode = "default" | "ounjai";
+
 export async function getRecentChatLogs(
   lineUserId: string,
-  limit = 12
+  limit = 12,
+  chatMode: ChatLogMode = "default"
 ): Promise<ChatLogRow[]> {
   const pool = getPool();
   const res = await pool.query<ChatLogRow>(
     `select role, content, created_at::text as created_at
      from public.chat_logs
      where user_id = $1
+       and coalesce(chat_mode, 'default') = $3
      order by created_at desc
      limit $2`,
-    [lineUserId, limit]
+    [lineUserId, limit, chatMode]
   );
   return res.rows.reverse();
 }
@@ -1111,13 +1169,14 @@ export async function getRecentChatLogs(
 export async function appendChatTurn(
   lineUserId: string,
   userText: string,
-  assistantText: string
+  assistantText: string,
+  chatMode: ChatLogMode = "default"
 ): Promise<void> {
   const pool = getPool();
   await pool.query(
-    `insert into public.chat_logs (user_id, role, content)
-     values ($1, 'user', $2), ($1, 'assistant', $3)`,
-    [lineUserId, userText, assistantText]
+    `insert into public.chat_logs (user_id, role, content, chat_mode)
+     values ($1, 'user', $2, $4), ($1, 'assistant', $3, $4)`,
+    [lineUserId, userText, assistantText, chatMode]
   );
 }
 
@@ -1593,7 +1652,7 @@ export async function extractAndMergeChatMemory(
 2. Sensitive-Data Guard: ห้ามบันทึกผลวินิจฉัยโรคเชิงการแพทย์ เลขบัตรประชาชน/บัญชี/รหัสผ่าน หรือความลับอ่อนไหวเกินจำเป็น
 3. หากผู้ใช้บอกวันเกิดเป็นปี พ.ศ. ให้แปลงเป็น ค.ศ. (พ.ศ. ลบ 543) รูปแบบ YYYY-MM-DD (ไม่ทราบรอบปีใส่ null)
 4. หากผู้ใช้เอ่ยถึงคนสำคัญที่มีชื่อหรือความสัมพันธ์ชัด (เช่น พี่ต้น หัวหน้า, แฟนชื่อพลอย) ให้ใส่ใน key_people (สูงสุด 3 คน)
-5. หากผู้ใช้พูดถึงวันนัด/เหตุการณ์สำคัญที่มีวันที่จริงระบุชัด หรือเทียบจากวันนี้ (${todayBangkok}) ได้แน่นอน (เช่น "พรุ่งนี้มีสัมภาษณ์งาน") ให้ใส่ใน upcoming_events รูปแบบ YYYY-MM-DD (ถ้าไม่แน่ชัดวันที่ห้ามเดา)
+5. หากผู้ใช้พูดถึงวันนัด/เหตุการณ์สำคัญที่มีวันที่จริงระบุชัด (เช่น "14/12", "14 ธ.ค.", "วันที่ 14") หรือเทียบจากวันนี้ (${todayBangkok}) ได้แน่นอน (เช่น "พรุ่งนี้มีสัมภาษณ์งาน") ให้แปลงเป็น YYYY-MM-DD แล้วใส่ใน upcoming_events พร้อมสรุปเวลาและคนสำคัญใน title หรือ note (ถ้าไม่แน่ชัดวันที่ห้ามเดา)
 6. หากผู้ใช้บอกว่าเรื่องเก่าที่เคยติดตามจบ/คลี่คลายแล้ว (เช่น "ได้งานแล้ว", "คืนดีกับแฟนแล้ว") ให้ใส่คีย์หรือคำสำคัญใน resolved_topics
 7. หากผู้ใช้สั่งให้ลืม/ไม่ต้องจำเรื่องใด (เช่น "ไม่ต้องจำเรื่องนี้", "ลบเรื่อง...") ให้ใส่คำสำคัญนั้นใน forget_requests
 8. ถ้าไม่มีอะไรใหม่เลย ให้ตอบ has_updates: false
@@ -1647,6 +1706,111 @@ export async function extractAndMergeChatMemory(
   }
 
   return mergeUserMemory(lineUserId, parsed);
+}
+
+export function normalizeThaiEventDate(
+  raw: string,
+  todayIso = getBangkokDateIso()
+): string | null {
+  const cleaned = raw.trim();
+  if (!cleaned) return null;
+
+  const todayMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(todayIso.trim());
+  const todayYear = todayMatch ? Number(todayMatch[1]) : new Date().getUTCFullYear();
+  const todayMonth = todayMatch ? Number(todayMatch[2]) : new Date().getUTCMonth() + 1;
+  const todayDay = todayMatch ? Number(todayMatch[3]) : new Date().getUTCDate();
+  const todayMs = Date.UTC(todayYear, todayMonth - 1, todayDay);
+
+  let year: number | null = null;
+  let month: number | null = null;
+  let day: number | null = null;
+
+  const isoMatch = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/.exec(cleaned);
+  if (isoMatch) {
+    year = Number(isoMatch[1]);
+    if (year >= 2400) year -= 543;
+    month = Number(isoMatch[2]);
+    day = Number(isoMatch[3]);
+  } else {
+    const dmyMatch = /^(\d{1,2})[-/](\d{1,2})(?:[-/](\d{2,4}))?$/.exec(cleaned);
+    if (dmyMatch) {
+      day = Number(dmyMatch[1]);
+      month = Number(dmyMatch[2]);
+      const rawYear = dmyMatch[3];
+      if (rawYear) {
+        const numYear = Number(rawYear);
+        if (rawYear.length === 4) {
+          year = numYear >= 2400 ? numYear - 543 : numYear;
+        } else {
+          year = numYear >= 50 ? 2500 + numYear - 543 : 2000 + numYear;
+        }
+      } else {
+        const candMs = Date.UTC(todayYear, month - 1, day);
+        year = candMs < todayMs - 30 * MS_PER_DAY ? todayYear + 1 : todayYear;
+      }
+    }
+  }
+
+  if (year === null || month === null || day === null) {
+    return null;
+  }
+  if (month < 1 || month > 12 || day < 1 || day > 31) {
+    return null;
+  }
+
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  if (
+    dt.getUTCFullYear() !== year ||
+    dt.getUTCMonth() !== month - 1 ||
+    dt.getUTCDate() !== day
+  ) {
+    return null;
+  }
+
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+export async function saveUpcomingEventForUser(
+  lineUserId: string,
+  input: {
+    title: string;
+    eventDate: string;
+    note?: string | null;
+  }
+): Promise<{ saved: boolean; eventDate: string | null; title: string }> {
+  const todayIso = getBangkokDateIso();
+  const eventDate = normalizeThaiEventDate(input.eventDate, todayIso);
+  const cleanTitleBase = input.title.trim().replace(/\s+/g, " ");
+  const cleanNote = input.note?.trim().replace(/\s+/g, " ") || "";
+  const combinedTitle =
+    cleanNote && !cleanTitleBase.includes(cleanNote) && cleanTitleBase.length + cleanNote.length + 3 <= 80
+      ? `${cleanTitleBase} (${cleanNote})`
+      : cleanTitleBase.slice(0, 80);
+
+  if (!eventDate || !combinedTitle) {
+    return {
+      saved: false,
+      eventDate: null,
+      title: combinedTitle
+    };
+  }
+
+  const saved = await mergeUserMemory(lineUserId, {
+    has_updates: true,
+    upcoming_events: [
+      {
+        title: combinedTitle,
+        event_date: eventDate,
+        note: cleanNote || undefined
+      }
+    ]
+  });
+
+  return {
+    saved,
+    eventDate,
+    title: combinedTitle
+  };
 }
 
 export async function incrementSessionsSinceCompaction(
@@ -2010,6 +2174,18 @@ export async function pruneOldChatLogs(
        and r.rn > $2
        and r.created_at < now() - make_interval(days => $1)`,
     [safeDays, safeMinKeep]
+  );
+  return res.rowCount ?? 0;
+}
+
+export async function pruneCompanionChatLogs(retentionDays = 30): Promise<number> {
+  const days = Math.max(1, Math.min(365, Math.round(retentionDays)));
+  const pool = getPool();
+  const res = await pool.query(
+    `delete from public.chat_logs
+     where chat_mode = 'ounjai'
+       and created_at < now() - make_interval(days => $1)`,
+    [days]
   );
   return res.rowCount ?? 0;
 }

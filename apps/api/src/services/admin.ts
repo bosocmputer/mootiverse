@@ -51,6 +51,7 @@ export interface AdminMemoryStats {
   avgMemoryChars: number;
   maxMemoryChars: number;
   chatLogsTotal: number;
+  companionChatLogsTotal: number;
   lastCompactedAt: string | null;
 }
 
@@ -133,6 +134,11 @@ export interface AdminOverviewResponse {
     tarotSessionsTotal: number;
     disciplineBreakdown: Record<string, { today: number; total: number }>;
     chatsToday: number;
+    companionChatsToday: number;
+    companionChatsTotal: number;
+    companionActiveUsers: number;
+    companionSessionsToday: number;
+    companionSessionsTotal: number;
   };
   users: AdminUserItem[];
 }
@@ -319,6 +325,9 @@ export async function getAdminOverview(): Promise<AdminOverviewResponse> {
       month_voice_prompt_tokens: number;
       month_voice_response_tokens: number;
       chat_logs_total: number;
+      companion_chats_today: number;
+      companion_chats_total: number;
+      companion_active_users: number;
     }>(
       `with bkk_bounds as (
          select
@@ -353,7 +362,10 @@ export async function getAdminOverview(): Promise<AdminOverviewResponse> {
          coalesce(sum(s.response_tokens) filter (where s.created_at >= b.month_start), 0)::double precision as month_response_tokens,
          coalesce(sum(case when s.duration_seconds is not null then s.prompt_tokens else 0 end) filter (where s.created_at >= b.month_start), 0)::double precision as month_voice_prompt_tokens,
          coalesce(sum(case when s.duration_seconds is not null then s.response_tokens else 0 end) filter (where s.created_at >= b.month_start), 0)::double precision as month_voice_response_tokens,
-         (select count(*)::int from public.chat_logs) as chat_logs_total
+         (select count(*)::int from public.chat_logs) as chat_logs_total,
+         (select count(*)::int from public.chat_logs where chat_mode = 'ounjai' and role = 'user' and created_at >= (date_trunc('day', now() at time zone 'Asia/Bangkok') at time zone 'Asia/Bangkok')) as companion_chats_today,
+         (select count(*)::int from public.chat_logs where chat_mode = 'ounjai') as companion_chats_total,
+         (select count(*)::int from public.users where active_chat_mode = 'ounjai' and companion_mode_updated_at >= now() - interval '3 hours') as companion_active_users
        from public.sessions s
        cross join bkk_bounds b
        where s.created_at >= least(b.today_start, b.month_start)`
@@ -414,7 +426,7 @@ export async function getAdminOverview(): Promise<AdminOverviewResponse> {
          u.line_user_id,
          u.display_name,
          u.nickname,
-         coalesce(u.daily_horoscope_enabled, true) as daily_horoscope_enabled,
+         coalesce(u.daily_horoscope_enabled, false) as daily_horoscope_enabled,
          (u.last_daily_sent_date = b.today_date or d.user_id is not null) as sent_today,
          (d.user_id is not null) as has_opened,
          (u.last_daily_sent_date = b.today_date) as sent_date_matches,
@@ -805,6 +817,7 @@ export async function getAdminOverview(): Promise<AdminOverviewResponse> {
         memoryCharsCount > 0 ? Math.round(totalMemoryChars / memoryCharsCount) : 0,
       maxMemoryChars,
       chatLogsTotal: costRow?.chat_logs_total ?? 0,
+      companionChatLogsTotal: costRow?.companion_chats_total ?? 0,
       lastCompactedAt
     },
     aiCost: {
@@ -833,7 +846,12 @@ export async function getAdminOverview(): Promise<AdminOverviewResponse> {
       palmSessionsTotal,
       tarotSessionsTotal,
       disciplineBreakdown,
-      chatsToday
+      chatsToday,
+      companionChatsToday: costRow?.companion_chats_today ?? 0,
+      companionChatsTotal: costRow?.companion_chats_total ?? 0,
+      companionActiveUsers: costRow?.companion_active_users ?? 0,
+      companionSessionsToday: disciplineBreakdown.companion?.today ?? 0,
+      companionSessionsTotal: disciplineBreakdown.companion?.total ?? 0
     },
     users
   };

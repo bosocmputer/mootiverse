@@ -28,6 +28,8 @@ export interface FeedbackSummaryStats {
   textTotal: number;
   palmPositive: number;
   palmTotal: number;
+  companionPositive: number;
+  companionTotal: number;
   totalFollowup: number;
   followupAccurate: number;
   followupWaiting: number;
@@ -48,6 +50,8 @@ function emptyFeedbackStats(): FeedbackSummaryStats {
     textTotal: 0,
     palmPositive: 0,
     palmTotal: 0,
+    companionPositive: 0,
+    companionTotal: 0,
     totalFollowup: 0,
     followupAccurate: 0,
     followupWaiting: 0,
@@ -146,16 +150,18 @@ export async function upsertSessionFeedback(params: {
     ]
   );
 
-  void learnFromSessionFeedback({
-    lineUserId: params.lineUserId,
-    phase: params.phase,
-    mode: learningMode,
-    sentiment: params.sentiment,
-    reasonTags: cleanTags,
-    comment: cleanComment
-  }).catch((err) => {
-    console.error("[MemoryLearning] Feedback learning failed:", err);
-  });
+  if (resolvedMode !== "companion") {
+    void learnFromSessionFeedback({
+      lineUserId: params.lineUserId,
+      phase: params.phase,
+      mode: learningMode,
+      sentiment: params.sentiment,
+      reasonTags: cleanTags,
+      comment: cleanComment
+    }).catch((err) => {
+      console.error("[MemoryLearning] Feedback learning failed:", err);
+    });
+  }
 
   return { saved: true };
 }
@@ -179,6 +185,8 @@ export async function getFeedbackAnalytics(): Promise<FeedbackSummaryStats> {
         text_total: number;
         palm_positive: number;
         palm_total: number;
+        companion_positive: number;
+        companion_total: number;
         total_followup: number;
         followup_accurate: number;
         followup_waiting: number;
@@ -195,6 +203,8 @@ export async function getFeedbackAnalytics(): Promise<FeedbackSummaryStats> {
            count(*) filter (where phase = 'immediate' and mode = 'text')::int as text_total,
            count(*) filter (where phase = 'immediate' and mode = 'palm' and sentiment = 'positive')::int as palm_positive,
            count(*) filter (where phase = 'immediate' and mode = 'palm')::int as palm_total,
+           count(*) filter (where phase = 'immediate' and mode = 'companion' and sentiment = 'positive')::int as companion_positive,
+           count(*) filter (where phase = 'immediate' and mode = 'companion')::int as companion_total,
            count(*) filter (where phase = 'followup')::int as total_followup,
            count(*) filter (where phase = 'followup' and sentiment = 'positive')::int as followup_accurate,
            count(*) filter (where phase = 'followup' and sentiment = 'neutral')::int as followup_waiting,
@@ -248,6 +258,8 @@ export async function getFeedbackAnalytics(): Promise<FeedbackSummaryStats> {
       textTotal: c?.text_total ?? 0,
       palmPositive: c?.palm_positive ?? 0,
       palmTotal: c?.palm_total ?? 0,
+      companionPositive: c?.companion_positive ?? 0,
+      companionTotal: c?.companion_total ?? 0,
       totalFollowup: c?.total_followup ?? 0,
       followupAccurate: c?.followup_accurate ?? 0,
       followupWaiting: c?.followup_waiting ?? 0,

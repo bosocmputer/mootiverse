@@ -169,6 +169,12 @@ export function sanitizeTranscriptText(raw: string): string {
 
 const DANGLING_ENDING_RE =
   /(?:ในการ|ใน|ที่|และ|แต่|กับ|ของ|ให้|จะ|เป็น|เพื่อ|หรือ|โดย|อย่าง|จาก|ถึง|คือ|ว่า|ซึ่ง|เพราะ|เมื่อ|ถ้า|หาก|จน|ต้อง|ควร|อาจ|กำลัง|กลับหัว|หัวตั้ง)\s*$/u;
+const NATURAL_THAI_ENDING_RE =
+  /(?:ค่ะ|คะ|นะคะ|นะ|ไหม|มั้ย|มั๊ย|ครับ|เลย|ด้วย|กัน|เนาะ|เนอะ|สิ|จ้า|จ๊ะ|แล้ว|อีกที|[?!。」])\s*$/u;
+const PACING_CHECK_RE =
+  /(?:จบ\s*(?:หรือ\s*ยัง|รึยัง|ยัง|เนี่ย|แล้ว\s*เหรอ|แล้ว\s*หรอ|มั้ย|ไหม|ป่ะ|ปะ)|พูด\s*ต่อ|ต่อ\s*เลย|ยัง\s*ไม่\s*จบ|ได้ยิน\s*ไหม)/u;
+const EXPLICIT_FAREWELL_RE =
+  /(?:ขอบคุณ|วางสาย|บาย|สวัสดี|พอแล้ว|พอแค่นี้|แค่นี้ก่อน|ปิดดวง|ปิดสาย)/u;
 const CARD_DRAW_INVITE_RE =
   /(?:เลือก\s*ไพ่|หยิบ\s*ไพ่|เตรียม\s*โต๊ะ\s*ไพ่|เปิด\s*โต๊ะ\s*ไพ่|ไพ่\s*บน\s*โต๊ะ)/u;
 const CARD_DRAW_QUESTION_GUARD_RE =
@@ -187,10 +193,17 @@ export function shouldTriggerPalmScanFallback(text: string): boolean {
   );
 }
 
-function looksAbruptlyCutOff(text: string): boolean {
+export function looksAbruptlyCutOff(text: string): boolean {
   const trimmed = sanitizeTranscriptText(text);
   if (trimmed.length < 40) return false;
-  return DANGLING_ENDING_RE.test(trimmed);
+  if (DANGLING_ENDING_RE.test(trimmed)) return true;
+  return trimmed.length >= 50 && !NATURAL_THAI_ENDING_RE.test(trimmed);
+}
+
+export function isPacingCheckNotFarewell(text: string): boolean {
+  const cleaned = sanitizeTranscriptText(text);
+  if (!cleaned) return false;
+  return PACING_CHECK_RE.test(cleaned) && !EXPLICIT_FAREWELL_RE.test(cleaned);
 }
 
 export function useGeminiLive() {
@@ -931,8 +944,29 @@ export function useGeminiLive() {
             }
 
             if (msg.toolCall?.functionCalls && msg.toolCall.functionCalls.length > 0 && !suppressCancelledTurnRef.current) {
+              const flushPreToolAssistantBubble = () => {
+                const preToolText = sanitizeTranscriptText(assistantBufferRef.current);
+                if (preToolText.length > 0) {
+                  const durationMs =
+                    modelTurnStartRef.current !== null
+                      ? Date.now() - modelTurnStartRef.current
+                      : undefined;
+                  cb.onTranscript?.({
+                    role: "assistant",
+                    text: preToolText,
+                    final: true,
+                    latencyMs: currentTurnLatencyMsRef.current,
+                    durationMs
+                  });
+                }
+                assistantBufferRef.current = "";
+                modelTurnStartRef.current = null;
+                currentTurnLatencyMsRef.current = undefined;
+              };
+
               for (const call of msg.toolCall.functionCalls) {
                 if (call.name === "trigger_card_draw") {
+                  flushPreToolAssistantBubble();
                   toolCalledInTurnRef.current = true;
                   sendAudioStreamEnd("card_draw");
                   cardDrawPausedRef.current = true;
@@ -961,6 +995,7 @@ export function useGeminiLive() {
                     question
                   });
                 } else if (call.name === "trigger_palm_scan") {
+                  flushPreToolAssistantBubble();
                   toolCalledInTurnRef.current = true;
                   sendAudioStreamEnd("palm_scan");
                   cardDrawPausedRef.current = true;
@@ -999,6 +1034,34 @@ export function useGeminiLive() {
                       ? call.args.farewell_reason
                       : "completed";
                   const callId = call.id || `call_end_${Date.now()}`;
+                  if (
+                    reason !== "timeout" &&
+                    reason !== "one_minute_warning" &&
+                    isPacingCheckNotFarewell(lastUserTextRef.current)
+                  ) {
+                    ws.send(
+                      JSON.stringify({
+                        toolResponse: {
+                          functionResponses: [
+                            {
+                              id: callId,
+                              name: "end_reading_session",
+                              response: {
+                                result:
+                                  "ยังไม่วางสาย — ลูกดวงแค่ถามเช็กว่าคุณพูดจบหรือยัง ไม่ได้ขอวางสาย กรุณาตอบต่อให้จบประเด็นอย่างสุภาพเป็นธรรมชาติ ห้ามบอกลาหรือวางสาย"
+                              }
+                            }
+                          ]
+                        }
+                      })
+                    );
+                    cb.onTelemetry?.("tool_end_reading_session_blocked", {
+                      callId,
+                      reason,
+                      lastUserText: lastUserTextRef.current
+                    });
+                    continue;
+                  }
                   pendingAutoCloseRef.current = true;
                   farewellTurnCompleteRef.current = false;
                   farewellAudioReceivedRef.current = false;
@@ -1316,6 +1379,7 @@ export function useGeminiLive() {
                 ws.readyState === WebSocket.OPEN
               ) {
                 autoContinueCountRef.current += 1;
+                const trailingTail = finalAssistant.slice(-28);
                 cb.onTelemetry?.("auto_continue_triggered", {
                   ending: finalAssistant.slice(-40),
                   count: autoContinueCountRef.current
@@ -1329,7 +1393,7 @@ export function useGeminiLive() {
                           role: "user",
                           parts: [
                             {
-                              text: "[ระบบ: เสียงเมื่อกี้ขาดช่วงกลางประโยค กรุณาพูดต่อจากประโยคเดิมให้จบอย่างเป็นธรรมชาติตามสไตล์ของคุณ ห้ามอ่านข้อความในวงเล็บออกเสียง]"
+                              text: `[ระบบ: เสียงเมื่อกี้ขาดช่วงกลางประโยคที่คำว่า "...${trailingTail}" กรุณาพูดต่อเฉพาะส่วนที่ยังพูดไม่จบให้ครบประโยคอย่างกระชับและเป็นธรรมชาติ ห้ามทวนคำหรือประโยคเดิมซ้ำ และห้ามอ่านข้อความในวงเล็บออกเสียง]`
                             }
                           ]
                         }

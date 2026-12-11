@@ -2,15 +2,30 @@ import { Hono } from "hono";
 import { env } from "../env.js";
 import { getAppSettings } from "../services/admin.js";
 import { generateMaeMorChatReply } from "../services/ai-chat.js";
+import {
+  generateCompanionClosingNote,
+  replyCompanionChat,
+  shouldAutoEscapeCompanionToFortune
+} from "../services/companion.js";
+import {
+  buildCrisisSupportReplyText,
+  detectCrisisSignal
+} from "../services/crisis-safety.js";
 import { upsertSessionFeedback } from "../services/feedback.js";
 import {
   buildBetaLockedMessage,
+  buildCompanionInviteFlexMessage,
+  buildCompanionQuickReply,
+  buildCrisisSupportFlexMessage,
   buildDailyQuotaMessage,
   buildDefaultQuickReply,
+  buildMootiverseLineSender,
+  buildOunjaiLineSender,
   buildPalmInviteFlexMessage,
   buildTarotSessionFlexMessage,
   type LineMessage,
   replyLineMessages,
+  startLineLoadingAnimation,
   verifyLineSignature
 } from "../services/line.js";
 import {
@@ -19,6 +34,8 @@ import {
   extractAndMergeChatMemory,
   getDailyChatCount,
   getRecentChatLogs,
+  isCompanionModeActive,
+  setUserChatMode,
   wipeUserMemoryPdpa
 } from "../services/memory.js";
 import {
@@ -27,6 +44,7 @@ import {
   revealDailyHoroscopeMessageForUser,
   setUserNotificationPrefs
 } from "../services/retention.js";
+import { SessionQuotaError } from "../services/sessions.js";
 
 const DAILY_HOROSCOPE_COMMANDS = new Set([
   "ดวงวันนี้",
@@ -52,23 +70,33 @@ const DAILY_HOROSCOPE_COMMANDS = new Set([
 const ENABLE_DAILY_COMMANDS = new Set([
   "รับดวงเช้า",
   "เปิดดวงเช้า",
+  "เปิดดวงประจำวัน",
+  "รับดวงทุกเช้า",
+  "เปิดรับดวง & คำเตือนทุกเช้า 07:30",
   "รับดวง+สีเสื้อทุกเช้า 07:30"
 ]);
 
 const DISABLE_DAILY_COMMANDS = new Set([
   "ปิดดวงเช้า",
   "หยุดดวงเช้า",
+  "พักรับดวงเช้า",
+  "ปิดดวงประจำวัน",
   "ปิดรับดวงอัตโนมัติตอนเช้า"
 ]);
 
 const DISABLE_NOTIFICATIONS_COMMANDS = new Set([
   "ปิดแจ้งเตือน",
-  "ปิดแจ้งเตือนทักทาย"
+  "ปิดแจ้งเตือนทักทาย",
+  "ปิดรับการแจ้งเตือน"
 ]);
 
 const HELP_COMMANDS = new Set([
   "เมนู",
   "วิธีใช้",
+  "วิธีใช้งาน",
+  "ทำอะไรได้บ้าง",
+  "ใช้งานยังไง",
+  "เริ่มยังไง",
   "ช่วยเหลือ",
   "คำสั่ง",
   "help",
@@ -93,6 +121,55 @@ function isDailyHoroscopeQuery(rawText: string): boolean {
   return false;
 }
 
+const ENTER_COMPANION_COMMANDS = new Set([
+  "เปิดมุมพักใจ",
+  "มุมพักใจ",
+  "พักใจ",
+  "อยากคุยระบาย",
+  "คุยระบาย",
+  "ขอระบาย",
+  "ระบายหน่อย",
+  "คุยกับอุ่นใจ",
+  "คุยกับพี่อุ่นใจ",
+  "คุยอุ่นใจ",
+  "อุ่นใจ",
+  "ปรึกษาส่วนตัว",
+  "อยากปรึกษา",
+  "หาคนรับฟัง",
+  "มุมพักใจ·ปรึกษา"
+]);
+
+const EXIT_COMPANION_COMMANDS = new Set([
+  "กลับโหมดปกติ",
+  "กลับโหมดดูดวง",
+  "สลับไปดูดวง",
+  "โหมดดูดวง",
+  "กลับหน้าหลัก",
+  "กลับโหมดผู้ช่วย",
+  "สลับโหมด",
+  "เปลี่ยนโหมด",
+  "จบคุย·กลับดูดวง",
+  "ออกจากมุมพักใจ",
+  "ออกจากอุ่นใจ",
+  "จบการคุยกับอุ่นใจ",
+  "จบการคุย",
+  "พักคุยก่อน"
+]);
+
+function isEnterCompanionCommand(rawText: string): boolean {
+  const clean = rawText.trim().replace(/\s+/g, "");
+  return ENTER_COMPANION_COMMANDS.has(clean);
+}
+
+function isExitCompanionCommand(rawText: string): boolean {
+  const clean = rawText.trim().replace(/\s+/g, "");
+  return EXIT_COMPANION_COMMANDS.has(clean);
+}
+
+function isChatGuideCommand(rawText: string): boolean {
+  const clean = rawText.trim().replace(/\s+/g, "");
+  return clean === "พิมพ์คุยในแชตนี้";
+}
 function isPalmReadingQuery(rawText: string): boolean {
   const clean = rawText.trim().replace(/\s+/g, "");
   return (
@@ -106,9 +183,11 @@ function isPalmReadingQuery(rawText: string): boolean {
 function withQuickReply(messages: LineMessage[]): LineMessage[] {
   if (messages.length === 0) return messages;
   const qr = buildDefaultQuickReply(env.PUBLIC_LIFF_URL);
-  return messages.map((msg, idx) =>
-    idx === messages.length - 1 ? { ...msg, quickReply: qr } : msg
-  );
+  const defaultSender = buildMootiverseLineSender(env.PUBLIC_APP_URL);
+  return messages.map((msg, idx) => {
+    const withSender: LineMessage = msg.sender ? msg : { ...msg, sender: defaultSender };
+    return idx === messages.length - 1 ? { ...withSender, quickReply: qr } : withSender;
+  });
 }
 
 interface LineWebhookEvent {
@@ -173,7 +252,7 @@ lineWebhookRoutes.post("/line/webhook", async (c) => {
         const welcomeMessages: LineMessage[] = [
           {
             type: "text",
-            text: 'สวัสดีค่ะ ยินดีต้อนรับสู่ Mootiverse (มูติเวิร์ส) นะคะ ที่นี่มีทั้ง "เซีย (Seer)" ผู้หยั่งรู้ไพ่ทาโร่ 78 ใบ และ "หมอดูคำออย" ผู้เชี่ยวชาญศาสตร์ดูลายมือ (หัตถศาสตร์) พร้อมดูแลคุณค่ะ อยากเปิดไพ่ สแกนดูลายมือ หรือเช็กดวงประจำวัน ทักมาคุยกันได้เลยนะ'
+            text: 'สวัสดีค่ะ ยินดีต้อนรับสู่ Mootiverse (มูติเวิร์ส) นะคะ ที่นี่เป็นทั้งห้องดูดวง (หมอดูคำออย ดูลายมือ 6 เส้น และ เซีย เปิดไพ่ทาโรต์ 78 ใบ) และ "มุมพักใจ (อุ่นใจ)" พื้นที่รับฟังแบบไม่ตัดสินค่ะ\n\nคุณสามารถพิมพ์คุย ระบายความรู้สึก หรือฝากเตือนนัดสำคัญในแชต LINE นี้ได้ตลอด 24 ชม. หรือแตะปุ่มเมนูด้านล่างได้เลยนะคะ'
           }
         ];
         await replyLineMessages(replyToken, withQuickReply(welcomeMessages));
@@ -286,12 +365,105 @@ lineWebhookRoutes.post("/line/webhook", async (c) => {
       }
 
       const user = await ensureUser(userId);
+
+      // Crisis Safety Guardrail runs before beta lock / quota / LLM / memory storage (PDPA)
+      if (detectCrisisSignal(userText).isCrisis) {
+        await replyLineMessages(replyToken, [
+          { type: "text", text: buildCrisisSupportReplyText(user.nickname) },
+          buildCrisisSupportFlexMessage(user.nickname, env.PUBLIC_APP_URL)
+        ]);
+        continue;
+      }
+
       if (!user.is_beta_allowed) {
         await replyLineMessages(replyToken, [buildBetaLockedMessage()]);
         continue;
       }
 
+      const exitCompanionIfActive = () => {
+        if (user.active_chat_mode === "ounjai") {
+          void setUserChatMode(userId, "default", { resetTurnCount: true }).catch(() => {});
+        }
+      };
+
+      if (isExitCompanionCommand(userText)) {
+        const cleanCmd = userText.trim().replace(/\s+/g, "");
+        const wasActive = isCompanionModeActive(user);
+        if (wasActive || cleanCmd === "จบการคุยกับอุ่นใจ" || cleanCmd === "จบการคุย") {
+          const ounjaiSender = buildOunjaiLineSender(env.PUBLIC_APP_URL);
+          if ((user.companion_turn_count ?? 0) >= 2) {
+            void startLineLoadingAnimation(userId, 5);
+            const recentLogs = await getRecentChatLogs(userId, 8, "ounjai").catch(() => []);
+            const closingNote = await generateCompanionClosingNote(user, recentLogs);
+            await setUserChatMode(userId, "default", { resetTurnCount: true });
+            await replyLineMessages(
+              replyToken,
+              withQuickReply([
+                {
+                  type: "text",
+                  sender: ounjaiSender,
+                  text: `${closingNote}\n\n— สลับกลับสู่โหมดผู้ช่วยหลัก Mootiverse เรียบร้อยแล้วนะคะ อยากแวะมาพักใจเมื่อไรแตะปุ่ม "มุมพักใจ" ได้เสมอค่ะ`
+                }
+              ])
+            );
+          } else {
+            await setUserChatMode(userId, "default", { resetTurnCount: true });
+            await replyLineMessages(
+              replyToken,
+              withQuickReply([
+                {
+                  type: "text",
+                  sender: ounjaiSender,
+                  text: "เรียบร้อยค่ะ อุ่นใจสลับกลับสู่โหมดผู้ช่วยหลัก Mootiverse ให้แล้วนะคะ ถ้าวันไหนเหนื่อยหรืออยากหาคนรับฟัง แวะมาหาอุ่นใจได้เสมอค่ะ"
+                }
+              ])
+            );
+          }
+          continue;
+        }
+      }
+
+      if (isEnterCompanionCommand(userText)) {
+        await setUserChatMode(userId, "ounjai", { resetTurnCount: true });
+        const cleanNick = user.nickname?.trim();
+        const ounjaiSender = buildOunjaiLineSender(env.PUBLIC_APP_URL);
+        const inviteFlex = buildCompanionInviteFlexMessage(
+          env.PUBLIC_LIFF_URL,
+          env.PUBLIC_APP_URL,
+          null,
+          { alreadyInLineMode: true }
+        );
+        inviteFlex.quickReply = buildCompanionQuickReply(env.PUBLIC_LIFF_URL, false);
+
+        await replyLineMessages(replyToken, [
+          {
+            type: "text",
+            sender: ounjaiSender,
+            text: `สวัสดีค่ะ${cleanNick ? `คุณ${cleanNick}` : ""} อุ่นใจอยู่ตรงนี้นะคะ วันนี้เป็นยังไงบ้าง ถ้ามีเรื่องที่หนักใจ เหนื่อย หรือแค่อยากหาคนรับฟังเงียบๆ พิมพ์เล่ามาในแชตนี้ได้เลยค่ะ`
+          },
+          inviteFlex
+        ]);
+        continue;
+      }
+
+      if (isChatGuideCommand(userText)) {
+        exitCompanionIfActive();
+        const cleanNick = user.nickname?.trim();
+        const greet = cleanNick ? `คุณ${cleanNick}` : "คุณ";
+        await replyLineMessages(
+          replyToken,
+          withQuickReply([
+            {
+              type: "text",
+              text: `พิมพ์คุย ถามย้อนหลังคำทำนาย หรือฝากเตือนนัดสำคัญ (เช่น "14/12 มีประชุม 11 โมง") ในแชต LINE นี้กับ${greet}ได้เลยนะคะ\n\nหรือถ้าอยากคุยระบายแบบสบายใจกับ "อุ่นใจ" (รับฟังไม่ตัดสิน ไม่มีการดูดวง) แตะปุ่ม "มุมพักใจ · คุยระบาย" ด้านล่างได้เลยค่ะ`
+            }
+          ])
+        );
+        continue;
+      }
+
       if (HELP_COMMANDS.has(userText.toLowerCase())) {
+        exitCompanionIfActive();
         await replyLineMessages(
           replyToken,
           withQuickReply([
@@ -299,10 +471,12 @@ lineWebhookRoutes.post("/line/webhook", async (c) => {
               type: "text",
               text: [
                 "วิธีใช้งาน Mootiverse (มูติเวิร์ส) ง่ายๆ ค่ะ:",
-                "• เปิดไพ่ทาโร่ 78 ใบกับ \"เซีย (Seer)\": พิมพ์เรื่องที่อยากปรึกษา (งาน เงิน โชคลาภ ความรัก สุขภาพ ครอบครัว แก้เคล็ด) เพื่อเข้าห้องคุยสดหรือพิมพ์ถาม",
-                "• สแกนดูลายมือกับ \"หมอดูคำออย\": พิมพ์ \"ดูลายมือ\" หรือ \"สแกนลายมือ\" เพื่อเข้าห้องสแกนวิเคราะห์ 4 เส้นหลัก (ไม่เก็บภาพต้นฉบับ)",
-                "• ดวง & สีเสื้อมงคลวันนี้: พิมพ์ \"ดวงวันนี้\" หรือ \"สีเสื้อ\" (เปิดไพ่ประจำวันได้วันละ 1 ครั้ง)",
-                "• ตั้งค่าแจ้งเตือน: พิมพ์ \"รับดวงเช้า\" / \"ปิดดวงเช้า\" (ส่งทุก 07:30 น.) หรือ \"ปิดแจ้งเตือน\" / \"เปิดแจ้งเตือน\"",
+                "• พิมพ์คุย & ฝากเตือนนัด: พิมพ์เล่าเรื่องที่อยู่ในใจ ปรึกษา หรือฝากเตือนนัดสำคัญ (เช่น \"14/12 มีประชุม 11 โมง\") ในแชต LINE นี้ได้ตลอด 24 ชม.",
+                "• มุมพักใจ (อุ่นใจ): แตะเมนู \"มุมพักใจ · ปรึกษา\" หรือพิมพ์ \"มุมพักใจ\" / \"อยากคุยระบาย\" เพื่อคุยกับอุ่นใจในแชตนี้ (รับฟังไม่ตัดสิน ไม่มีการดูดวง) และพิมพ์ \"กลับโหมดดูดวง\" เมื่อต้องการกลับโหมดปกติ · กรณีฉุกเฉินติดต่อสายด่วนสุขภาพจิต 1323 ได้ตลอด 24 ชม.",
+                "• เปิดไพ่ทาโรต์ 78 ใบกับ \"เซีย (Seer)\": พิมพ์เรื่องที่อยากปรึกษา (งาน เงิน โชคลาภ ความรัก สุขภาพ ครอบครัว แก้เคล็ด)",
+                "• สแกนดูลายมือกับ \"หมอดูคำออย\": พิมพ์ \"ดูลายมือ\" หรือ \"สแกนลายมือ\" เพื่อเข้าห้องสแกนวิเคราะห์ 6 เส้นหลัก (ไม่เก็บภาพต้นฉบับ)",
+                "• ดวงประจำวัน & ข้อควรระวัง: พิมพ์ \"ดวงวันนี้\" หรือแตะเมนู \"ดวงประจำวัน\" (เปิดไพ่ประจำวันได้วันละ 1 ครั้ง)",
+                "• ตั้งค่าแจ้งเตือน: พิมพ์ \"เปิดดวงเช้า\" / \"พักรับดวงเช้า\" (ส่งทุก 07:30 น. พักอัตโนมัติหากไม่ได้เปิดดู 2 วัน) หรือ \"ปิดแจ้งเตือน\" / \"เปิดแจ้งเตือน\"",
                 "• ล้างความจำส่วนตัว (PDPA): พิมพ์ \"/forget\""
               ].join("\n")
             }
@@ -312,6 +486,7 @@ lineWebhookRoutes.post("/line/webhook", async (c) => {
       }
 
       if (isPalmReadingQuery(userText)) {
+        exitCompanionIfActive();
         await replyLineMessages(
           replyToken,
           withQuickReply([
@@ -322,12 +497,14 @@ lineWebhookRoutes.post("/line/webhook", async (c) => {
       }
 
       if (isDailyHoroscopeQuery(userText)) {
+        exitCompanionIfActive();
         const horoscopeFlex = await buildDailyHoroscopeMessageForUser(userId);
         await replyLineMessages(replyToken, withQuickReply([horoscopeFlex]));
         continue;
       }
 
       if (ENABLE_DAILY_COMMANDS.has(userText)) {
+        exitCompanionIfActive();
         await setUserNotificationPrefs(userId, {
           daily_horoscope_enabled: true,
           notifications_enabled: true
@@ -337,7 +514,7 @@ lineWebhookRoutes.post("/line/webhook", async (c) => {
           withQuickReply([
             {
               type: "text",
-              text: "เรียบร้อยค่ะ Mootiverse จะส่งไพ่พลังใจและสีเสื้อมงคลประจำวันให้ทุกเช้าเวลา 07:30 น. นะคะ (หากวันไหนอยากพักแจ้งเตือน พิมพ์ \"ปิดดวงเช้า\" ได้ตลอดเวลาเลยค่ะ)"
+              text: "เรียบร้อยค่ะ Mootiverse จะส่งไพ่พลังใจและข้อควรระวังประจำวันให้ทุกเช้าเวลา 07:30 น. นะคะ (หากวันไหนไม่ได้เปิดดู 2 วันติด ระบบจะพักส่งให้อัตโนมัติ หรือพิมพ์ \"พักรับดวงเช้า\" ได้ตลอดเวลาค่ะ)"
             }
           ])
         );
@@ -345,13 +522,14 @@ lineWebhookRoutes.post("/line/webhook", async (c) => {
       }
 
       if (DISABLE_DAILY_COMMANDS.has(userText)) {
+        exitCompanionIfActive();
         await setUserNotificationPrefs(userId, { daily_horoscope_enabled: false });
         await replyLineMessages(
           replyToken,
           withQuickReply([
             {
               type: "text",
-              text: "Mootiverse ปิดส่งดวงอัตโนมัติตอนเช้าให้แล้วนะคะ อยากดูวันไหนพิมพ์คำว่า \"ดวงวันนี้\" หรือ \"สีเสื้อ\" เข้ามาได้เสมอเลยค่ะ"
+              text: "Mootiverse พักส่งดวงอัตโนมัติตอนเช้าให้แล้วนะคะ อยากดูเมื่อไรพิมพ์คำว่า \"ดวงวันนี้\" หรือแตะเมนู \"ดวงประจำวัน\" เข้ามาได้เสมอเลยค่ะ (หรือพิมพ์ \"เปิดดวงเช้า\" เพื่อรับทุกเช้าอีกครั้ง)"
             }
           ])
         );
@@ -359,6 +537,7 @@ lineWebhookRoutes.post("/line/webhook", async (c) => {
       }
 
       if (DISABLE_NOTIFICATIONS_COMMANDS.has(userText)) {
+        exitCompanionIfActive();
         await setUserNotificationPrefs(userId, {
           notifications_enabled: false,
           daily_horoscope_enabled: false
@@ -376,6 +555,7 @@ lineWebhookRoutes.post("/line/webhook", async (c) => {
       }
 
       if (userText === "เปิดแจ้งเตือน") {
+        exitCompanionIfActive();
         await setUserNotificationPrefs(userId, { notifications_enabled: true });
         await replyLineMessages(
           replyToken,
@@ -389,6 +569,52 @@ lineWebhookRoutes.post("/line/webhook", async (c) => {
         continue;
       }
 
+      if (isCompanionModeActive(user)) {
+        if (shouldAutoEscapeCompanionToFortune(userText)) {
+          await setUserChatMode(userId, "default", { resetTurnCount: true });
+        } else {
+          void startLineLoadingAnimation(userId, 10);
+          const ounjaiSender = buildOunjaiLineSender(env.PUBLIC_APP_URL);
+          let companionRes;
+          try {
+            companionRes = await replyCompanionChat(userId, { message: userText });
+          } catch (err) {
+            if (err instanceof SessionQuotaError) {
+              const settings = await getAppSettings();
+              await replyLineMessages(replyToken, [
+                {
+                  ...buildDailyQuotaMessage(settings.daily_chat_limit, true),
+                  sender: ounjaiSender,
+                  quickReply: buildCompanionQuickReply(env.PUBLIC_LIFF_URL, true)
+                }
+              ]);
+              continue;
+            }
+            throw err;
+          }
+
+          if (companionRes.isCrisis) {
+            await replyLineMessages(replyToken, [
+              { type: "text", text: companionRes.reply },
+              buildCrisisSupportFlexMessage(user.nickname, env.PUBLIC_APP_URL)
+            ]);
+            continue;
+          }
+
+          await setUserChatMode(userId, "ounjai", { incrementTurnCount: true });
+          await replyLineMessages(replyToken, [
+            {
+              type: "text",
+              text: companionRes.reply,
+              sender: ounjaiSender,
+              quickReply: buildCompanionQuickReply(env.PUBLIC_LIFF_URL, true)
+            }
+          ]);
+          // Do not call extractAndMergeChatMemory in Ounjai mode (PDPA sensitive-data guard)
+          continue;
+        }
+      }
+
       const [settings, dailyCount] = await Promise.all([
         getAppSettings(),
         getDailyChatCount(userId)
@@ -400,7 +626,8 @@ lineWebhookRoutes.post("/line/webhook", async (c) => {
         continue;
       }
 
-      const recentLogs = await getRecentChatLogs(userId, 12);
+      void startLineLoadingAnimation(userId, 10);
+      const recentLogs = await getRecentChatLogs(userId, 12, "default");
       const result = await generateMaeMorChatReply(user, recentLogs, userText);
 
       const messages: LineMessage[] = [{ type: "text", text: result.replyText }];
@@ -419,14 +646,24 @@ lineWebhookRoutes.post("/line/webhook", async (c) => {
         );
       }
 
+      if (result.suggestCompanionTopic) {
+        messages.push(
+          buildCompanionInviteFlexMessage(
+            env.PUBLIC_LIFF_URL,
+            env.PUBLIC_APP_URL,
+            result.suggestCompanionTopic
+          )
+        );
+      }
+
       await replyLineMessages(replyToken, withQuickReply(messages));
-      await appendChatTurn(userId, userText, result.replyText);
+      await appendChatTurn(userId, userText, result.replyText, "default");
 
       void extractAndMergeChatMemory(
         userId,
         userText,
         result.replyText,
-        user.profile_summary
+        (user.memory_state as Record<string, unknown> | null) ?? user.profile_summary
       ).catch((err: unknown) => {
         console.error(
           "[Mootiverse] Async chat memory extract error:",

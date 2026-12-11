@@ -2,7 +2,7 @@ import { Check, Heart, Send, X } from "lucide-react";
 import { useState } from "react";
 
 type FeedbackSentiment = "positive" | "neutral" | "negative";
-type FeedbackMode = "voice" | "text" | "palm";
+type FeedbackMode = "voice" | "text" | "palm" | "companion";
 
 interface SessionFeedbackCardProps {
   sessionId: string;
@@ -13,13 +13,22 @@ interface SessionFeedbackCardProps {
   onDismiss?: () => void;
 }
 
-const SENTIMENT_OPTIONS: ReadonlyArray<{
+const DEFAULT_SENTIMENT_OPTIONS: ReadonlyArray<{
   value: FeedbackSentiment;
   label: string;
 }> = [
   { value: "positive", label: "ตรงใจ / สบายใจขึ้น" },
   { value: "neutral", label: "กลางๆ" },
   { value: "negative", label: "ยังไม่ค่อยตรง" }
+];
+
+const COMPANION_SENTIMENT_OPTIONS: ReadonlyArray<{
+  value: FeedbackSentiment;
+  label: string;
+}> = [
+  { value: "positive", label: "สบายใจขึ้นมาก" },
+  { value: "neutral", label: "พอใช้ได้" },
+  { value: "negative", label: "ยังไม่ค่อยช่วย" }
 ];
 
 const REASON_TAGS: Record<FeedbackMode, readonly string[]> = {
@@ -40,6 +49,12 @@ const REASON_TAGS: Record<FeedbackMode, readonly string[]> = {
     "คำทำนายกว้างไป",
     "อยากให้ขยายความเพิ่ม",
     "อัปโหลด/วิเคราะห์ช้า"
+  ],
+  companion: [
+    "เสียง / จังหวะพูด",
+    "อยากให้รับฟังมากขึ้น",
+    "ตอบสั้นหรือยาวไป",
+    "ไมค์ / ระบบสะดุด"
   ]
 };
 
@@ -130,15 +145,30 @@ export function SessionFeedbackCard({
 
   const shortDisplay = tellerShortName.trim() || tellerName.trim() || "หมอดู";
 
+  const isCompanion = mode === "companion";
+  const sentimentOptions = isCompanion
+    ? COMPANION_SENTIMENT_OPTIONS
+    : DEFAULT_SENTIMENT_OPTIONS;
+
   return (
-    <section className="rounded-2xl border border-[#2E2245] bg-[#140E20] p-4 text-left">
+    <section
+      className={`rounded-2xl border bg-[#140E20] p-4 text-left ${
+        isCompanion ? "border-[#6EC29C]/35" : "border-[#2E2245]"
+      }`}
+    >
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-start gap-2">
-          <Heart className="mt-0.5 h-4 w-4 shrink-0 text-[#ECD29E]" />
+          <Heart
+            className={`mt-0.5 h-4 w-4 shrink-0 ${
+              isCompanion ? "text-[#6EC29C]" : "text-[#ECD29E]"
+            }`}
+          />
           <p className="text-xs font-medium leading-relaxed text-[#F5F0FA]">
-            {mode === "palm"
-              ? "หลังดูลายมือรอบนี้ ใจเบาขึ้นหรือตรงกับเรื่องที่เจออยู่บ้างไหม?"
-              : "หลังเปิดไพ่รอบนี้ ใจเบาขึ้นหรือตรงกับเรื่องที่เจออยู่บ้างไหม?"}
+            {isCompanion
+              ? "หลังคุยกับอุ่นใจรอบนี้ ใจเบาขึ้นบ้างไหมคะ?"
+              : mode === "palm"
+                ? "หลังดูลายมือรอบนี้ ใจเบาขึ้นหรือตรงกับเรื่องที่เจออยู่บ้างไหม?"
+                : "หลังเปิดไพ่รอบนี้ ใจเบาขึ้นหรือตรงกับเรื่องที่เจออยู่บ้างไหม?"}
           </p>
         </div>
         {onDismiss && (
@@ -154,7 +184,7 @@ export function SessionFeedbackCard({
       </div>
 
       <div className="mt-3 grid grid-cols-3 gap-2">
-        {SENTIMENT_OPTIONS.map((opt) => {
+        {sentimentOptions.map((opt) => {
           const active = sentiment === opt.value;
           return (
             <button
@@ -167,7 +197,9 @@ export function SessionFeedbackCard({
                   ? opt.value === "positive"
                     ? "border-[#6EC29C] bg-[#6EC29C]/15 text-[#6EC29C]"
                     : opt.value === "neutral"
-                      ? "border-[#D4AF6A] bg-[#1E1530] text-[#ECD29E]"
+                      ? isCompanion
+                        ? "border-[#6EC29C]/60 bg-[#10221C] text-[#9EE3C4]"
+                        : "border-[#D4AF6A] bg-[#1E1530] text-[#ECD29E]"
                       : "border-[#E07A85] bg-[#27131D] text-[#E07A85]"
                   : "border-[#2E2245] bg-[#0B0712] text-[#D9CFE8] hover:border-[#433263]"
               } disabled:opacity-60`}
@@ -181,7 +213,11 @@ export function SessionFeedbackCard({
       {sentiment === "positive" && (
         <div className="mt-3 flex items-center gap-1.5 border-t border-[#2E2245] pt-2.5 text-[11px] text-[#6EC29C]">
           <Check className="h-3.5 w-3.5 shrink-0" />
-          <span>ดีใจที่ได้ช่วยเปิดมุมมองให้นะ ขอให้สิ่งดีๆ ที่ตั้งใจไว้ราบรื่นครับ/ค่ะ</span>
+          <span>
+            {isCompanion
+              ? "อุ่นใจดีใจที่ช่วยให้ใจเบาลงได้บ้างนะคะ พักใจเมื่อไรแวะมาคุยได้เสมอค่ะ"
+              : "ดีใจที่ได้ช่วยเปิดมุมมองให้นะ ขอให้สิ่งดีๆ ที่ตั้งใจไว้ราบรื่นครับ/ค่ะ"}
+          </span>
         </div>
       )}
 

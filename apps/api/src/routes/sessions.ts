@@ -1,12 +1,19 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { isAdminLineUser } from "../env.js";
+import { env, isAdminLineUser } from "../env.js";
 import { requireLiffAuth } from "../middleware/liff-auth.js";
+import { replyCompanionChat } from "../services/companion.js";
+import {
+  buildCompanionQuickReply,
+  buildOunjaiLineSender,
+  pushLineMessages
+} from "../services/line.js";
 import { getAppSettings } from "../services/admin.js";
 import { computeThaiAstrology } from "../services/astrology.js";
 import {
   getExistingDailyHoroscopeForUser,
-  getLuckyColorsForDate
+  getLuckyColorsForDate,
+  getPersonalizedDailyCautionForUser
 } from "../services/daily-horoscope.js";
 import { upsertSessionFeedback } from "../services/feedback.js";
 import {
@@ -15,6 +22,7 @@ import {
   ensureUser,
   getUserMemoryOverview,
   resolveActiveTopicToChapter,
+  setUserChatMode,
   setUserMemoryOptOut,
   updateUserProfile,
   updateUserStylePreferences,
@@ -516,16 +524,16 @@ sessionRoutes.get("/sessions/daily", async (c) => {
     const lineUserId = c.get("lineUserId");
     const user = await ensureUser(lineUserId);
     const astro = computeThaiAstrology(user.birth_date);
-    const existing = await getExistingDailyHoroscopeForUser(
-      lineUserId,
-      undefined,
-      user.birth_date
-    );
+    const [existing, personalCaution] = await Promise.all([
+      getExistingDailyHoroscopeForUser(lineUserId, undefined, user.birth_date),
+      getPersonalizedDailyCautionForUser(lineUserId)
+    ]);
     const lucky = getLuckyColorsForDate(undefined, user.birth_date);
     return c.json({
       drawn: Boolean(existing),
       horoscope: existing,
       dateInfo: lucky.dateInfo,
+      personalCaution,
       luckyColors: lucky.luckyColors,
       luckyColorsTitle: lucky.luckyColorsTitle,
       isPersonalizedColors: lucky.isPersonalizedColors,
@@ -849,6 +857,76 @@ sessionRoutes.patch("/sessions/profile", async (c) => {
         astrology: computeThaiAstrology(updated.birth_date)
       }
     });
+  } catch (err) {
+    return handleSessionError(
+      c as unknown as { json: (data: unknown, status?: number) => Response },
+      err
+    );
+  }
+});
+
+const companionChatBodySchema = z.object({
+  message: z.string().trim().min(1).max(1200),
+  history: z
+    .array(
+      z.object({
+        role: z.enum(["user", "assistant"]),
+        text: z.string().max(1500)
+      })
+    )
+    .max(20)
+    .optional()
+});
+
+sessionRoutes.post("/sessions/companion/chat", async (c) => {
+  let rawBody: unknown = {};
+  try {
+    rawBody = await c.req.json();
+  } catch {
+    return c.json({ error: "Invalid JSON body." }, 400);
+  }
+
+  const parsed = companionChatBodySchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return c.json({ error: "กรุณาพิมพ์ข้อความความยาวไม่เกิน 1,200 ตัวอักษร" }, 400);
+  }
+
+  try {
+    const lineUserId = c.get("lineUserId");
+    const result = await replyCompanionChat(lineUserId, parsed.data);
+    return c.json(result);
+  } catch (err) {
+    return handleSessionError(
+      c as unknown as { json: (data: unknown, status?: number) => Response },
+      err
+    );
+  }
+});
+
+sessionRoutes.post("/sessions/companion/enter-line", async (c) => {
+  try {
+    const lineUserId = c.get("lineUserId");
+    const user = await ensureUser(lineUserId);
+    if (!user.is_beta_allowed) {
+      throw new SessionAuthError(
+        "บัญชียังไม่ได้รับสิทธิ์เข้าห้องสนทนา Beta กรุณาแจ้งแอดมินเปิดสิทธิ์ให้ก่อนนะคะ"
+      );
+    }
+
+    await setUserChatMode(user.line_user_id, "ounjai", { resetTurnCount: true });
+
+    const cleanNick = user.nickname?.trim();
+    const ounjaiSender = buildOunjaiLineSender(env.PUBLIC_APP_URL);
+    void pushLineMessages(user.line_user_id, [
+      {
+        type: "text",
+        sender: ounjaiSender,
+        text: `สวัสดีค่ะ${cleanNick ? `คุณ${cleanNick}` : ""} อุ่นใจอยู่ตรงนี้นะคะ ห้องแชต LINE สลับมาเป็นโหมดมุมพักใจให้แล้ว พิมพ์เล่าเรื่องที่อยู่ในใจออกมาได้เลยค่ะ (ไม่มีการดูดวง)`,
+        quickReply: buildCompanionQuickReply(env.PUBLIC_LIFF_URL, false)
+      }
+    ]).catch(() => {});
+
+    return c.json({ ok: true, mode: "ounjai" });
   } catch (err) {
     return handleSessionError(
       c as unknown as { json: (data: unknown, status?: number) => Response },

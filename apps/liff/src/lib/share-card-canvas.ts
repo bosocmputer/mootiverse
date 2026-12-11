@@ -38,8 +38,8 @@ export type ShareCardData =
       dailyMessage: string;
       dailyCaution?: string | null;
       luckyTip: string;
-      luckyColorsTitle: string;
-      luckyColors: ShareDailyColors;
+      luckyColorsTitle?: string;
+      luckyColors?: ShareDailyColors;
       tellerName?: string;
       tellerAvatarUrl?: string;
     }
@@ -355,7 +355,7 @@ export async function renderShareCardPng(
   ctx.font = `600 28px ${FONT_SANS}`;
   ctx.fillText(
     data.kind === "daily"
-      ? "ไพ่พลังใจ & สีเสื้อมงคล"
+      ? "ดวงประจำวัน & ข้อควรระวัง"
       : data.kind === "journey"
         ? "เส้นทางดวงชะตาของคุณ (Destiny Journey)"
         : data.kind === "palm"
@@ -581,34 +581,33 @@ export async function renderShareCardPng(
     ctx.font = `400 29px ${FONT_SANS}`;
     const msgLines = wrapThaiText(ctx, data.dailyMessage, boxW - 72, hasCaution ? 3 : 4);
     const msgLineH = 41;
-    const msgBoxH = 78 + Math.max(1, msgLines.length) * msgLineH + 10;
+    const msgH = 78 + Math.max(1, msgLines.length) * msgLineH + 10;
 
     ctx.font = `400 26px ${FONT_SANS}`;
     const cautionLines = hasCaution
-      ? wrapThaiText(ctx, data.dailyCaution!.trim(), boxW - 72, 2)
+      ? wrapThaiText(ctx, data.dailyCaution!.trim(), boxW - 72, 3)
       : [];
     const cautionLineH = 35;
-    const cautionH = hasCaution ? 72 + Math.max(1, cautionLines.length) * cautionLineH + 10 : 0;
+    const cautionH = hasCaution ? 72 + Math.max(1, cautionLines.length) * cautionLineH + 12 : 0;
 
     ctx.font = `400 26px ${FONT_SANS}`;
-    const tipLines = wrapThaiText(ctx, data.luckyTip, boxW - 72, 2);
+    const tipLines = wrapThaiText(ctx, data.luckyTip, boxW - 72, 3);
     const tipLineH = 35;
-    const tipH = 72 + Math.max(1, tipLines.length) * tipLineH + 10;
+    const tipH = 72 + Math.max(1, tipLines.length) * tipLineH + 12;
 
-    const colBoxH = 224;
     const minTopY = 814;
     const maxBottomY = 1620;
     const availH = maxBottomY - minTopY;
-    const numGaps = hasCaution ? 3 : 2;
-    const totalContentH = msgBoxH + cautionH + tipH + colBoxH;
-    const slack = Math.max(0, availH - totalContentH - numGaps * 14);
-    const boxGap = 14 + Math.min(12, Math.floor(slack / (numGaps + 1)));
+    const numGaps = hasCaution ? 2 : 1;
+    const totalContentH = msgH + cautionH + tipH;
+    const slack = Math.max(0, availH - totalContentH - numGaps * 18);
+    const boxGap = 18 + Math.min(20, Math.floor(slack / (numGaps + 1)));
     const totalWithGaps = totalContentH + numGaps * boxGap;
     let curY =
-      minTopY + Math.min(20, Math.floor(Math.max(0, availH - totalWithGaps) / 2));
+      minTopY + Math.floor(Math.max(0, availH - totalWithGaps) / 2);
 
     // 1. Full-width Forecast Box
-    drawRoundedRectPath(ctx, boxX, curY, boxW, msgBoxH, 24);
+    drawRoundedRectPath(ctx, boxX, curY, boxW, msgH, 24);
     ctx.fillStyle = "#140E20";
     ctx.fill();
     ctx.lineWidth = 1.5;
@@ -623,7 +622,7 @@ export async function renderShareCardPng(
     ctx.fillStyle = "#F5F0FA";
     ctx.font = `400 29px ${FONT_SANS}`;
     drawMultilineText(ctx, msgLines, boxX + 36, curY + 78, msgLineH, "left");
-    curY += msgBoxH + boxGap;
+    curY += msgH + boxGap;
 
     // 2. Dedicated Amber Caution Strip
     if (hasCaution) {
@@ -661,59 +660,6 @@ export async function renderShareCardPng(
     ctx.fillStyle = "#E5DDF2";
     ctx.font = `400 26px ${FONT_SANS}`;
     drawMultilineText(ctx, tipLines, boxX + 36, curY + 72, tipLineH, "left");
-    curY += tipH + boxGap;
-
-    // 4. Clean 2x2 Lucky Shirt Colors Panel
-    const colBoxY = curY;
-    drawRoundedRectPath(ctx, boxX, colBoxY, boxW, colBoxH, 24);
-    ctx.fillStyle = "#1E1530";
-    ctx.fill();
-    ctx.lineWidth = 1.5;
-    ctx.strokeStyle = "#2E2245";
-    ctx.stroke();
-
-    ctx.textAlign = "left";
-    ctx.fillStyle = "#ECD29E";
-    ctx.font = `600 24px ${FONT_SANS}`;
-    ctx.fillText(data.luckyColorsTitle || "สีเสื้อมงคลประจำวัน", boxX + 36, colBoxY + 42);
-
-    const rows = [
-      { label: "การงาน", val: data.luckyColors.work, dot: data.luckyColors.workHex, color: "#F5F0FA" },
-      { label: "การเงิน", val: data.luckyColors.money, dot: data.luckyColors.moneyHex, color: "#F5F0FA" },
-      { label: "เมตตา/รัก", val: data.luckyColors.love, dot: data.luckyColors.loveHex, color: "#F5F0FA" },
-      { label: "ควรเลี่ยง", val: data.luckyColors.avoid, dot: data.luckyColors.avoidHex, color: "#E07A85" }
-    ];
-
-    const cellGapX = 18;
-    const cellW = (boxW - 64 - cellGapX) / 2;
-    const cellH = 66;
-    const cellGapY = 14;
-
-    rows.forEach((row, idx) => {
-      const r = Math.floor(idx / 2);
-      const c = idx % 2;
-      const cx = boxX + 32 + c * (cellW + cellGapX);
-      const cy = colBoxY + 62 + r * (cellH + cellGapY);
-
-      drawRoundedRectPath(ctx, cx, cy, cellW, cellH, 14);
-      ctx.fillStyle = "#0B0712";
-      ctx.fill();
-
-      ctx.beginPath();
-      ctx.arc(cx + 24, cy + 33, 8, 0, Math.PI * 2);
-      ctx.fillStyle = row.dot;
-      ctx.fill();
-
-      ctx.textAlign = "left";
-      ctx.fillStyle = "#B0A2C6";
-      ctx.font = `500 20px ${FONT_SANS}`;
-      ctx.fillText(row.label, cx + 44, cy + 26);
-
-      ctx.fillStyle = row.color;
-      ctx.font = `600 23px ${FONT_SANS}`;
-      const valText = wrapThaiText(ctx, row.val, cellW - 58, 1)[0] ?? row.val;
-      ctx.fillText(valText, cx + 44, cy + 53);
-    });
   } else if (data.kind === "palm") {
     const boxX = 92;
     const boxW = CANVAS_W - 184;

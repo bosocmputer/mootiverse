@@ -16,6 +16,7 @@ apps/api/logs/
 uploads/
 logs/
 .relay/
+.serena/
 
 # Dependencies & build outputs
 node_modules/

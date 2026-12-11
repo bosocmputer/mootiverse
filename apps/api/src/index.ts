@@ -10,6 +10,7 @@ import { lineWebhookRoutes } from "./routes/line-webhook.js";
 import { sessionRoutes } from "./routes/sessions.js";
 import { voiceRoutes } from "./routes/voice.js";
 import { runMemoryCompactionBatch } from "./services/memory-compactor.js";
+import { pruneCompanionChatLogs } from "./services/memory.js";
 import { cleanupExpiredPalmImages } from "./services/palm-storage.js";
 import { sweepStaleSessions } from "./services/post-session.js";
 import { runRetentionTick } from "./services/retention.js";
@@ -83,6 +84,15 @@ serve(
           console.error("[MemoryCompactor] Periodic compaction batch failed:", err);
         });
       }, 30 * 60 * 1000).unref();
+
+      void pruneCompanionChatLogs(30).catch((err) => {
+        console.error("[CompanionPDPA] Startup prune failed:", err);
+      });
+      setInterval(() => {
+        void pruneCompanionChatLogs(30).catch((err) => {
+          console.error("[CompanionPDPA] Periodic prune failed:", err);
+        });
+      }, 6 * 60 * 60 * 1000).unref();
     }
   }
 );

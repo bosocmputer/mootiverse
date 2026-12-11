@@ -280,12 +280,21 @@ function buildPersonalizedGreetingDirective(
   user: UserRecord,
   selfName: string,
   hasCompletedPalmScan: boolean,
-  isPalmVoiceMode = false
+  isPalmVoiceMode = false,
+  isCompanionMode = false
 ): string {
-  const hook = !hasCompletedPalmScan ? buildMemoryOpeningHook(user) : null;
+  const hook =
+    !hasCompletedPalmScan && !isCompanionMode ? buildMemoryOpeningHook(user) : null;
   const hookAddon = hook
     ? `\n- [จังหวะทักเปิดสายจากความจำ (Zero-Latency Hook)]: ${hook.promptHint}`
     : "";
+
+  if (isCompanionMode) {
+    if (user.nickname) {
+      return `ผู้ฟังชื่อ "${user.nickname}" เข้ามาในมุมพักใจเพื่อพูดคุยระบายความรู้สึก ให้ทักทาย "สวัสดีค่ะคุณ${user.nickname} ${selfName}รับฟังอยู่ตรงนี้นะคะ วันนี้มีเรื่องอะไรที่อยากเล่าหรือพักใจให้เบาสบายขึ้นบ้างคะ" อย่างอบอุ่นและนุ่มนวล (ห้ามชวนดูดวงและห้ามถามวันเดือนปีเกิด)`;
+    }
+    return `ผู้ฟังเข้ามาในมุมพักใจเพื่อพูดคุยระบายความรู้สึก ให้ทักทาย "สวัสดีค่ะ ${selfName}นะคะ วันนี้เป็นยังไงบ้างคะ มีเรื่องอะไรที่อยากเล่าให้อุ่นใจฟังไหมคะ" อย่างอบอุ่นและนุ่มนวล (ห้ามชวนดูดวงและห้ามถามวันเดือนปีเกิด)`;
+  }
 
   if (hasCompletedPalmScan) {
     if (user.nickname) {
@@ -477,9 +486,12 @@ export async function startAuthenticatedVoiceSession(
   const capTools = Array.isArray(rawCaps.tools)
     ? rawCaps.tools.filter((t): t is string => typeof t === "string")
     : [];
+  const isCompanionMode = discipline === "companion";
   const enablePalmTool =
-    discipline === "palmistry" || capTools.includes("trigger_palm_scan");
+    !isCompanionMode &&
+    (discipline === "palmistry" || capTools.includes("trigger_palm_scan"));
   const enableTarotTool =
+    !isCompanionMode &&
     !enablePalmTool &&
     (discipline === "tarot" || capTools.includes("trigger_card_draw"));
   const initialReadingType = discipline;
@@ -492,18 +504,22 @@ export async function startAuthenticatedVoiceSession(
       getDailySessionCount(lineUserId),
       getGlobalDailySessionCount(),
       getFortuneTellerPrompts(tellerId),
-      getRecentChatLogs(lineUserId, 12),
+      getRecentChatLogs(lineUserId, 12, isCompanionMode ? "ounjai" : "default"),
       getRecentSessionSummaries(lineUserId, 2),
       getLatestReadingsByDiscipline(lineUserId).catch(() => null)
     ]);
   if (dailySessions >= settings.daily_session_limit) {
     throw new SessionQuotaError(
-      `วันนี้คุณใช้โควตาห้องดูดวงครบ ${settings.daily_session_limit} ครั้งแล้วนะคะ พรุ่งนี้ค่อยมาดูดวงกันใหม่นะ`
+      isCompanionMode
+        ? `รอบโทรคุยเสียงวันนี้ครบ ${settings.daily_session_limit} รอบแล้วนะคะ แต่คุณยังพิมพ์คุยกับอุ่นใจในแชต LINE ได้ฟรีต่อเลยค่ะ`
+        : `วันนี้คุณใช้โควตาดูดวง/โทรคุยสดครบ ${settings.daily_session_limit} ครั้งแล้วนะคะ พรุ่งนี้ค่อยมาใหม่ หรือพิมพ์คุยกับอุ่นใจในแชต LINE ได้ต่อเลยค่ะ`
     );
   }
   if (globalSessions >= settings.global_daily_session_limit) {
     throw new SessionQuotaError(
-      `วันนี้ห้องดูดวงเปิดให้บริการครบโควตาทั้งระบบ (${settings.global_daily_session_limit} รอบ/วัน) แล้วนะคะ รบกวนกลับมาดูดวงใหม่พรุ่งนี้นะ`
+      isCompanionMode
+        ? `รอบโทรคุยเสียงวันนี้ครบโควตาทั้งระบบ (${settings.global_daily_session_limit} รอบ/วัน) แล้วนะคะ แต่คุณยังพิมพ์คุยกับอุ่นใจในแชต LINE ได้ฟรีต่อเลยค่ะ`
+        : `วันนี้ห้องสนทนาเปิดให้บริการครบโควตาทั้งระบบ (${settings.global_daily_session_limit} รอบ/วัน) แล้วนะคะ พรุ่งนี้ค่อยกลับมาใหม่ หรือพิมพ์คุยกับอุ่นใจในแชต LINE ได้ต่อเลยค่ะ`
     );
   }
 
@@ -525,7 +541,7 @@ export async function startAuthenticatedVoiceSession(
     const pgCode = (err as { code?: string })?.code;
     if (pgCode === "23505") {
       throw new SessionConflictError(
-        "มีห้องดูดวงที่กำลังเปิดค้างอยู่แล้ว กรุณาปิดห้องเดิมก่อนเริ่มสายใหม่"
+        "มีห้องสนทนาที่กำลังเปิดค้างอยู่แล้ว กรุณาปิดห้องเดิมก่อนเริ่มสายใหม่"
       );
     }
     throw err;
@@ -545,24 +561,28 @@ export async function startAuthenticatedVoiceSession(
       )}`;
       systemInstruction += `\n\n[กติกาสำคัญสำหรับโหมดโทรดูลายมือสด]\n- ทักทายลูกดวงอย่างอบอุ่นตามสไตล์${selfName} ถามเรื่องที่อยากเน้นและแนะนำให้เตรียมถ่ายฝ่ามือ (ค่าเริ่มต้นมือขวา/ข้างที่ถนัด หรือสลับเป็นมือซ้ายดูพื้นดวงเดิม)\n- ยึดหัวข้อและคำถามใหม่ที่ลูกดวงถามในสายนี้เป็นหลักเสมอ ห้ามนำคำทำนายหรือคำเตือนจากรอบเก่ามาพูดซ้ำถ้าลูกดวงเปลี่ยนเรื่อง\n- เมื่อลูกดวงพร้อมหรือบอกหัวข้อแล้ว ให้พูดตอบรับสั้นๆ 1 ประโยคอย่างอบอุ่นก่อน (เช่น "ได้เลยค่ะ เดี๋ยว${selfName}เปิดหน้าสแกนฝ่ามือให้ดูเรื่องนี้กันนะคะ วางฝ่ามือให้ตรงกรอบได้เลยค่ะ") แล้วจึงเรียก tool \`trigger_palm_scan\` พร้อม \`hand_side\` และ \`focus_topic\` ทันที (ห้ามเงียบหรือปล่อยให้ลูกดวงงงก่อนเปิดหน้ากล้อง และห้ามบอกว่ากำลังดูลายมือให้โดยไม่เรียก tool นี้เด็ดขาด) จากนั้นรอผลวิเคราะห์ 6 เส้นสำคัญกลับมาทางระบบ\n- เมื่อระบบส่งผลวิเคราะห์ลายมือกลับมา (รวมถึงหากลูกดวงกดสแกนซ้ำ) ให้อ่านอธิบายเฉพาะเส้นที่เห็นชัดบนมือ (จาก 6 เส้นสำคัญ: ชีวิต สมอง หัวใจ วาสนา อาทิตย์ พุธ — เส้นรองไหนไม่ปรากฏให้บอกตามจริงว่าเป็นเรื่องปกติ) และทักเรื่องร้าย/จุดเสี่ยงอย่างตรงไปตรงมาตามตำราหัตถศาสตร์จริง (ห้ามอวยหรือกลบเกลื่อนแบบ AI พร้อมแนะวิธีป้องกัน/แก้เคล็ดแบบไทย และห้ามฟันธงเรื่องความตาย/ถึงฆาตหรือวินิจฉัยโรค)\n- จังหวะการพูดคุย: พูดแต่ละรอบให้กระชับเป็นธรรมชาติ (~20–30 วินาทีต่อรอบ เปิดโอกาสให้ลูกดวงถามโต้ตอบได้เรื่อยๆ ไม่พูดยาวรวดเดียวเกินไป) หากลูกดวงสแกนมืออีกข้างเพิ่มให้เปรียบเทียบพื้นดวงเดิม (มือซ้าย) กับปัจจุบัน (มือขวา) ให้เห็นภาพชัดเจน แล้วค่อยเรียก \`end_reading_session\` เมื่อคุยจบ\n- ห้ามพูดเรื่องเปิดไพ่ทาโรต์หรือเรียกเปิดไพ่เด็ดขาด`;
     } else if (enableTarotTool) {
-      systemInstruction += `\n\n[กติกาการพยากรณ์ตามศาสตร์จริง (ทายตรง ไม่โลกสวย ไม่ปลอบแบบ AI)]\n- ยึดหัวข้อและคำถามใหม่ที่ลูกดวงถามในสายนี้เป็นหลักเสมอ ห้ามนำคำทำนายหรือคำเตือนจากรอบเก่ามาพูดซ้ำถ้าลูกดวงเปลี่ยนเรื่อง\n- อ่านและฟันธงตรงตามหน้าไพ่จริง หากเปิดได้ไพ่เคราะห์ ไพ่เตือนแรง หรือไพ่กลับหัว (เช่น หอคอย/The Tower, 10 ดาบ, 3 ดาบ, 5 เหรียญ, ปีศาจ, รถม้ากลับหัว) ต้องทักเรื่องร้ายหรือความเสี่ยงอย่างตรงไปตรงมาตามตำราจริง เช่น เกณฑ์อุบัติเหตุจากการเดินทาง/ขับขี่/ของมีคม เกณฑ์เสียทรัพย์ก้อนใหญ่/ถูกเอาเปรียบ เหตุพลิกผันกะทันหัน ปากเสียงแตกหัก หรือความล้าสะสม ห้ามกลบเกลื่อนหรือบิดไพ่ร้ายให้เป็นคำปลอบใจสวยหรูแบบ AI พร้อมแนะวิธีป้องกันและแก้เคล็ดแบบไทยที่ใช้ได้จริง\n- หลังลูกดวงเปิดไพ่แล้ว ให้อ่านผสานข้อมูลใน [พลังรวมทั้งกระดาน] (ดุลธาตุ สัดส่วนไพ่ใหญ่/บุคคล/กลับหัว และจังหวะเวลา) อย่างเป็นธรรมชาติสไตล์อาจารย์อ่านไพ่ ห้ามท่องตัวเลขดิบแบบหุ่นยนต์\n- เส้นแดงที่ไม่ข้ามเด็ดขาด: ห้ามฟันธงเรื่องความตาย/ถึงฆาต และห้ามวินิจฉัยโรคหรือแนะนำยา`;
+      systemInstruction += `\n\n[กติกาการพยากรณ์ตามศาสตร์จริง (ทายตรง ไม่โลกสวย ไม่ปลอบแบบ AI)]\n- ยึดหัวข้อและคำถามใหม่ที่ลูกดวงถามในสายนี้เป็นหลักเสมอ ห้ามนำคำทำนายหรือคำเตือนจากรอบเก่ามาพูดซ้ำถ้าลูกดวงเปลี่ยนเรื่อง\n- จังหวะและสำนวนการพูด: พูดด้วยจังหวะสนทนาธรรมชาติ กระชับ ลื่นไหล (~25–35 วินาทีสำหรับการอ่านไพ่ 3 ใบ และ ~10–15 วินาทีต่อคำถามต่อยอด ห้ามพูดยืดเยื้อหรือเนิบช้าเกินไป) แปลงความหมายไพ่เป็นภาษาพูดไทยสมัยใหม่ ห้ามอ่านก๊อปคำภาษาเขียนจากตำราหรือใช้คำแข็งอย่าง "บ่งบอกถึงเกณฑ์", "บ่งชี้ว่า", "อย่างไรรึคะ"\n- เมื่อได้คำถามชัดเจนแล้ว ให้พูดนำสั้นๆ 1 ประโยค (เช่น "ได้เลยค่ะ เดี๋ยวเซียเปิดสำรับให้ตั้งจิตเลือกนะคะ") แล้วเรียก tool \`trigger_card_draw\` ทันที ห้ามถามย้อนว่า "ต้องการดูแบบเจาะจงหรือภาพรวมคะ" ก่อนเรียกเปิดไพ่เด็ดขาด\n- อ่านและฟันธงตรงตามหน้าไพ่จริง หากเปิดได้ไพ่เคราะห์ ไพ่เตือนแรง หรือไพ่กลับหัว (เช่น หอคอย/The Tower, 10 ดาบ, 3 ดาบ, 5 เหรียญ, ปีศาจ, รถม้ากลับหัว) ต้องทักเรื่องร้ายหรือความเสี่ยงอย่างตรงไปตรงมาตามตำราจริง เช่น เกณฑ์อุบัติเหตุจากการเดินทาง/ขับขี่/ของมีคม เกณฑ์เสียทรัพย์ก้อนใหญ่/ถูกเอาเปรียบ เหตุพลิกผันกะทันหัน ปากเสียงแตกหัก หรือความล้าสะสม ห้ามกลบเกลื่อนหรือบิดไพ่ร้ายให้เป็นคำปลอบใจสวยหรูแบบ AI พร้อมแนะวิธีป้องกันและแก้เคล็ดแบบไทยที่ใช้ได้จริง\n- หลังลูกดวงเปิดไพ่แล้ว ให้อ่านผสานข้อมูลใน [พลังรวมทั้งกระดาน] (ดุลธาตุ สัดส่วนไพ่ใหญ่/บุคคล/กลับหัว และจังหวะเวลา) อย่างเป็นธรรมชาติสไตล์อาจารย์อ่านไพ่ ห้ามท่องตัวเลขดิบแบบหุ่นยนต์\n- ห้ามเรียก tool \`end_reading_session\` เมื่อลูกดวงแค่ถามเช็กจังหวะ เช่น "จบหรือยัง", "จบเนี่ย", "พูดต่อเลย", "ยังมีต่อไหม" ให้เรียกเฉพาะตอนลูกดวงบอกลาชัดเจน ("ขอบคุณ วางสายเลย", "พอแล้ว") หรือระบบแจ้งเหลือเวลา 1 นาทีสุดท้ายเท่านั้น\n- เส้นแดงที่ไม่ข้ามเด็ดขาด: ห้ามฟันธงเรื่องความตาย/ถึงฆาต และห้ามวินิจฉัยโรคหรือแนะนำยา`;
+    } else if (isCompanionMode) {
+      systemInstruction += `\n\n[กติกาสำคัญสำหรับมุมพักใจ (อุ่นใจ · รับฟังไม่ตัดสิน)]\n- คุณคือผู้รับฟังในมุมพักใจ ไม่ใช่หมอดู: ห้ามชวนดูดวง ห้ามเปิดไพ่ ห้ามดูลายมือ และห้ามอ้างเรื่องกรรมหรือโชคชะตาเด็ดขาด\n- ยึดหลัก Active Listening: รับฟัง สะท้อนอารมณ์ด้วยความเข้าใจ ไม่ตัดสิน ไม่พูด Toxic Positivity ("สู้ๆ นะ เดี๋ยวก็ผ่านไป") และพูดสั้นกระชับ 2-3 ประโยคต่อรอบ\n- คุณไม่ใช่แพทย์หรือนักจิตวิทยา ห้ามวินิจฉัยโรคและห้ามแนะนำยาเด็ดขาด\n- หากได้ยินสัญญาณอยากทำร้ายตัวเอง หรือไม่อยากมีชีวิตอยู่ ให้หยุดบทสนทนาด้วยความอ่อนโยน แจ้งว่าเป็น AI และแนะนำให้ติดต่อสายด่วนสุขภาพจิต 1323 (ฟรี 24 ชม.) หรือสะมาริตันส์ 02-113-6789 หรือฉุกเฉิน 1669 ทันที\n- ห้ามเรียก tool \`end_reading_session\` เองนอกจากผู้ใช้บอกลาชัดเจน หรือระบบแจ้งเหลือเวลา 1 นาทีสุดท้าย`;
     } else {
       systemInstruction += `\n\n[กติกาการพยากรณ์ตามศาสตร์จริง (ทายตรง ไม่โลกสวย ไม่ปลอบแบบ AI)]\n- ยึดหัวข้อและคำถามใหม่ที่ลูกดวงถามในสายนี้เป็นหลักเสมอ ห้ามนำคำทำนายหรือคำเตือนจากรอบเก่ามาพูดซ้ำถ้าลูกดวงเปลี่ยนเรื่อง\n- พยากรณ์ตรงไปตรงมาตามหลักศาสตร์จริงทั้งจังหวะโอกาสและจุดเสี่ยง/เรื่องร้ายที่ควรระวัง พร้อมแนะวิธีป้องกันและแก้เคล็ดที่ทำได้จริง (ห้ามฟันธงเรื่องความตาย/ถึงฆาต และห้ามวินิจฉัยโรคหรือแนะนำยา)`;
     }
 
-    systemInstruction += `\n\n[คำสั่งทักทายเฉพาะสายนี้]\n${buildPersonalizedGreetingDirective(user, selfName, false, enablePalmTool)}`;
+    systemInstruction += `\n\n[คำสั่งทักทายเฉพาะสายนี้]\n${buildPersonalizedGreetingDirective(user, selfName, false, enablePalmTool, isCompanionMode)}`;
 
     const userMemState = normalizeMemoryState(
       user.memory_state,
       user.profile_summary
     );
-    const crossContext = formatCrossDisciplineContext({
-      currentDiscipline: discipline,
-      lastReadings,
-      openPredictions: userMemState.openPredictions,
-      memoryOptOut: Boolean(user.memory_opt_out),
-      maxChars: 420
-    });
+    const crossContext = isCompanionMode
+      ? null
+      : formatCrossDisciplineContext({
+          currentDiscipline: discipline,
+          lastReadings,
+          openPredictions: userMemState.openPredictions,
+          memoryOptOut: Boolean(user.memory_opt_out),
+          maxChars: 420
+        });
     if (crossContext) {
       systemInstruction += `\n\n[ความเชื่อมโยงข้ามศาสตร์ (อ้างอิงเฉพาะเมื่อสอดคล้องกับคำถาม)]\n${crossContext}`;
     }
@@ -574,7 +594,11 @@ export async function startAuthenticatedVoiceSession(
     const selectedVoice =
       tellerId === "pan"
         ? settings.gemini_voice || persona.voice_id || "Sulafat"
-        : persona.voice_id || registryTeller.voiceId || settings.gemini_voice || "Kore";
+        : isCompanionMode
+          ? (persona.id === "ounjai" ? persona.voice_id : null) ||
+            registryTeller.voiceId ||
+            "Vindemiatrix"
+          : persona.voice_id || registryTeller.voiceId || settings.gemini_voice || "Kore";
 
     const tokenPayload = await createVoiceSession(
       params.provider,

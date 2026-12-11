@@ -41,6 +41,32 @@ function detectFallbackOs(): LiffOs {
   return "web";
 }
 
+export function getEffectiveLiffSearchParams(
+  rawSearch: string = typeof window !== "undefined" ? window.location.search : ""
+): URLSearchParams {
+  const direct = new URLSearchParams(rawSearch);
+  const rawState = direct.get("liff.state");
+  if (!rawState) return direct;
+
+  let queryPart = rawState;
+  const qIndex = rawState.indexOf("?");
+  if (qIndex >= 0) {
+    queryPart = rawState.slice(qIndex + 1);
+  } else if (rawState.startsWith("/")) {
+    queryPart = "";
+  }
+
+  if (queryPart) {
+    const nested = new URLSearchParams(queryPart);
+    nested.forEach((value, key) => {
+      if (!direct.has(key)) {
+        direct.set(key, value);
+      }
+    });
+  }
+  return direct;
+}
+
 export function useLiffEnv(): LiffEnvState {
   const liffId = (import.meta.env.VITE_LIFF_ID as string | undefined)?.trim() ?? "";
   const [ready, setReady] = useState(liffId.length === 0);
@@ -50,7 +76,7 @@ export function useLiffEnv(): LiffEnvState {
   const [os, setOs] = useState<LiffOs>(detectFallbackOs);
   const [initError, setInitError] = useState<string | null>(null);
   const [initialTopic] = useState<string | null>(() => {
-    const val = new URLSearchParams(window.location.search).get("topic");
+    const val = getEffectiveLiffSearchParams().get("topic");
     return val && val.trim().length > 0 ? val.trim() : null;
   });
 

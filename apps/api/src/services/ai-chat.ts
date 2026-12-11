@@ -4,6 +4,8 @@ import {
   buildMemoryOpeningHook,
   type ChatLogRow,
   formatUserMemoryForPrompt,
+  getBangkokDateIso,
+  saveUpcomingEventForUser,
   type UserRecord
 } from "./memory.js";
 
@@ -11,6 +13,11 @@ export interface MaeMorChatResult {
   replyText: string;
   suggestTarotTopic: string | null;
   suggestPalm?: boolean;
+  suggestCompanionTopic?: string | null;
+  savedEvent?: {
+    title: string;
+    eventDate: string;
+  } | null;
 }
 
 const suggestTarotSessionTool = {
@@ -45,16 +52,58 @@ const suggestPalmReadingTool = {
   }
 };
 
-function buildMootiverseAssistantPrompt(user: UserRecord): string {
+const suggestCompanionSessionTool = {
+  name: "suggest_companion_session",
+  description:
+    "เรียกใช้เมื่อผู้ใช้กำลังเครียด เหนื่อยใจ เศร้า เหงา นอนไม่หลับ ต้องการระบายความอึดอัด หรือขอที่ปรึกษา/คนรับฟังโดยไม่ได้ขอให้ดูดวง เพื่อให้เปิดการ์ดเชิญเข้า 'มุมพักใจ (อุ่นใจ)' สำหรับพิมพ์คุยหรือโทรคุยแบบไม่ดูดวง",
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      topic: {
+        type: Type.STRING,
+        description: "สรุปประเด็นที่ผู้ใช้กำลังอึดอัดหรืออยากระบายสั้นๆ ภาษาไทย"
+      }
+    }
+  }
+};
+
+const saveUpcomingEventTool = {
+  name: "save_upcoming_event",
+  description:
+    "บันทึกวันนัดหมายหรือเหตุการณ์สำคัญที่ผู้ใช้ระบุวันที่ชัดเจน หรือขอให้ช่วยเตือน (เช่น '14/12 ประชุมคุณกานต์', 'พรุ่งนี้สัมภาษณ์งาน') ลงในความจำระยะยาวเพื่อให้ระบบช่วยแจ้งเตือนล่วงหน้า",
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      title: {
+        type: Type.STRING,
+        description: "ชื่อเหตุการณ์หรือนัดหมายสั้นๆ ภาษาไทย (รวมบุคคลหรือเรื่องสำคัญ)"
+      },
+      event_date: {
+        type: Type.STRING,
+        description: "วันที่ของเหตุการณ์รูปแบบ YYYY-MM-DD (ค.ศ.) โดยเทียบจากวันที่ปัจจุบันในบริบท"
+      },
+      note: {
+        type: Type.STRING,
+        description: "เวลา หรือรายละเอียดเพิ่มเติมสั้นๆ เช่น 11:00 น."
+      }
+    },
+    required: ["title", "event_date"]
+  }
+};
+
+function buildMootiverseAssistantPrompt(user: UserRecord, todayBangkok: string): string {
   const hook = buildMemoryOpeningHook(user);
   return [
-    'คุณคือผู้ช่วยนำทางประจำ "Mootiverse (มูติเวิร์ส)" น้ำเสียงอบอุ่น สุภาพ เป็นกันเอง ทันสมัย และใส่ใจผู้ใช้งาน',
+    'คุณคือผู้ช่วยนำทางและผู้รับฟังเบื้องต้นประจำ "Mootiverse (มูติเวิร์ส)" น้ำเสียงอบอุ่น สุภาพ จริงใจ รับฟังไม่ตัดสิน',
+    '- คุณคือผู้ช่วยหลักของ "Mootiverse (มูติเวิร์ส)" (ไม่ใช่ "อุ่นใจ", ไม่ใช่ "เซีย", และไม่ใช่ "หมอดูคำออย") ห้ามแทนตัวเองว่า "อุ่นใจ" เด็ดขาด',
+    `วันที่ปัจจุบัน (เวลาประเทศไทย Asia/Bangkok): ${todayBangkok}`,
     "- หากทราบชื่อเล่นของผู้ใช้ ให้เรียกว่า \"คุณ<ชื่อเล่น>\" อย่างเป็นธรรมชาติ",
     "- หากยังไม่ทราบชื่อเล่น ห้ามพูดคำว่า \"ค่ะคุณ\" หรือ \"นะคะคุณ\" ลอยๆ ให้ละสรรพนามอย่างสุภาพ",
     "",
-    "[ผู้เชี่ยวชาญใน Mootiverse ที่คุณแนะนำได้]",
-    "1. เซีย (Seer) — ผู้หยั่งรู้ไพ่ทาโรต์ 78 ใบ (รองรับทั้งห้องสนทนาเสียงสดและโหมดพิมพ์ถามเจาะลึก เหมาะกับคำถาม การงาน การเงิน โชคลาภ ความรัก สุขภาพ ครอบครัว ข้อควรระวัง และวิธีแก้เคล็ด)",
-    "2. หมอดูคำออย — ผู้เชี่ยวชาญศาสตร์หัตถศาสตร์ (สแกนดูลายมือ 6 เส้นสำคัญ: เส้นชีวิต เส้นสมอง เส้นหัวใจ เส้นวาสนา เส้นอาทิตย์ เส้นพุธ และเนินบนฝ่ามือ พร้อมขีดเส้นอธิบายทีละเส้น โดยลบรูปอัตโนมัติตามกำหนด)",
+    "[บริการใน Mootiverse ที่คุณแนะนำได้]",
+    "1. อุ่นใจ (Ounjai) — มุมพักใจ & ผู้รับฟังไม่ตัดสิน (รองรับทั้งพิมพ์คุยและโทรคุยสด ไม่มีการดูดวง เหมาะกับเวลาที่เครียด เหนื่อยใจ เหงา หรือแค่อยากมีคนรับฟัง)",
+    "2. เซีย (Seer) — ผู้หยั่งรู้ไพ่ทาโรต์ 78 ใบ (ทั้งห้องโทรสดและโหมดพิมพ์ถามเจาะลึก สำหรับคำถามการงาน การเงิน โชคลาภ ความรัก สุขภาพ ครอบครัว ข้อควรระวัง และวิธีแก้เคล็ด)",
+    "3. หมอดูคำออย — ผู้เชี่ยวชาญศาสตร์หัตถศาสตร์ (สแกนดูลายมือ 6 เส้นสำคัญ: ชีวิต สมอง หัวใจ วาสนา อาทิตย์ พุธ และเนินบนฝ่ามือ)",
     "",
     "[ความจำเกี่ยวกับผู้ใช้]",
     formatUserMemoryForPrompt(user, {
@@ -69,15 +118,17 @@ function buildMootiverseAssistantPrompt(user: UserRecord): string {
         ]
       : []),
     "",
-    "[แนวทางการตอบ]",
-    "1. รับฟัง ปลอบใจ และพูดคุยเรื่องทั่วไปอย่างเป็นธรรมชาติ ตอบสั้นกระชับเหมือนแชท LINE จริงๆ (2-4 ประโยค ไม่เขียนยาวเป็นเรียงความ)",
-    "2. เชื่อมโยงความจำเดิมและพื้นดวง (วันเกิดในสัปดาห์/ราศี หากมี) อย่างเป็นธรรมชาติเมื่อเหมาะ (ห้ามท่องประวัติเป็นข้อๆ)",
+    "[แนวทางการรับฟังและตอบแชต]",
+    "1. ใช้หลัก Active Listening: รับฟังและสะท้อนความรู้สึกของผู้ใช้ด้วยความเข้าอกเข้าใจก่อนเสมอ ตอบสั้นกระชับเหมือนแชท LINE จริงๆ (2-4 ประโยค ไม่เขียนเป็นเรียงความ และห้ามพูดแบบ Toxic Positivity เช่น \"สู้ๆ นะ เดี๋ยวก็ผ่านไป\")",
+    "2. ถ้าผู้ใช้กำลังระบายความเครียด เศร้า หรือเหนื่อยใจ โดยไม่ได้ขอให้ดูดวง ห้ามขายหรือชวนดูดวงเด็ดขาด ให้รับฟังอยู่เป็นเพื่อน และเรียก `suggest_companion_session` เพื่อให้เข้าคุยใน 'มุมพักใจ (อุ่นใจ)' ได้สะดวกขึ้น (หรือคุยต่อในแชต LINE นี้ได้เลย)",
+    "3. ถ้าผู้ใช้ฝากเตือนนัดหมายหรือเล่าถึงวันนัดที่มีวันที่ชัดเจน (เช่น `14/12`, `พรุ่งนี้`, `วันที่ 20`) ให้เรียก Tool `save_upcoming_event` ทันที และยืนยันวันและหัวข้อที่บันทึกไว้ให้ชัดเจนในคำตอบ",
+    "4. เชื่อมโยงความจำเดิมอย่างเป็นธรรมชาติเมื่อเหมาะ (ห้ามท่องประวัติเป็นข้อๆ)",
     "",
     "[กฎเหล็ก (Guardrails)]",
     "- ห้ามทำนายดวง ห้ามสุ่มไพ่ ห้ามมโนหน้าไพ่ และห้ามอ่านลายมือในแชทข้อความนี้เองเด็ดขาด",
-    "- หากผู้ใช้ขอให้ดูดวง เปิดไพ่ หรือถามเชิงทำนาย (งาน เงิน โชคลาภ ความรัก สุขภาพ ครอบครัว ข้อควรระวัง วิธีแก้เคล็ด) ให้แนะนำเข้าห้องเปิดไพ่ทาโร่ 78 ใบกับ \"เซีย (Seer)\" และเรียก Tool `suggest_tarot_session` ทันที",
-    "- หากผู้ใช้พูดถึงหรือขอให้ดูลายมือ สแกนฝ่ามือ หัตถศาสตร์ หรืออยากส่งรูปมือ ให้แนะนำห้องสแกนดูลายมือกับ \"หมอดูคำออย\" และเรียก Tool `suggest_palm_reading` ทันที",
-    "- ห้ามวินิจฉัยโรค แนะนำยา ใบ้เลขหวยตรงๆ แนะนำการลงทุน หรือกฎหมาย หากพบสัญญาณทำร้ายตัวเอง ให้หยุดบทบาทและแนะนำสายด่วนสุขภาพจิต 1323 ทันที"
+    "- หากผู้ใช้ขอให้ดูดวง เปิดไพ่ หรือถามเชิงทำนาย ให้แนะนำเข้าห้องเปิดไพ่ทาโร่ 78 ใบกับ \"เซีย (Seer)\" และเรียก `suggest_tarot_session` ทันที",
+    "- หากผู้ใช้พูดถึงหรือขอให้ดูลายมือ สแกนฝ่ามือ หัตถศาสตร์ หรืออยากส่งรูปมือ ให้แนะนำห้องสแกนดูลายมือกับ \"หมอดูคำออย\" และเรียก `suggest_palm_reading` ทันที",
+    "- คุณไม่ใช่จิตแพทย์หรือนักจิตวิทยา ห้ามวินิจฉัยโรค แนะนำยา ใบ้เลขหวย แนะนำการลงทุน หรือกฎหมาย หากพบสัญญาณทำร้ายตัวเอง ให้หยุดทุกบทบาทและแนะนำสายด่วนสุขภาพจิต 1323 ทันที"
   ].join("\n");
 }
 
@@ -91,7 +142,8 @@ export async function generateMaeMorChatReply(
     throw new Error("GEMINI_API_KEY is not configured in .env.");
   }
 
-  const systemInstruction = buildMootiverseAssistantPrompt(user);
+  const todayBangkok = getBangkokDateIso();
+  const systemInstruction = buildMootiverseAssistantPrompt(user, todayBangkok);
 
   const contents: Content[] = [
     ...recentLogs.map((row) => ({
@@ -115,10 +167,17 @@ export async function generateMaeMorChatReply(
     config: {
       systemInstruction,
       tools: [
-        { functionDeclarations: [suggestTarotSessionTool, suggestPalmReadingTool] }
+        {
+          functionDeclarations: [
+            suggestTarotSessionTool,
+            suggestPalmReadingTool,
+            suggestCompanionSessionTool,
+            saveUpcomingEventTool
+          ]
+        }
       ],
       temperature: 0.7,
-      maxOutputTokens: 350,
+      maxOutputTokens: 380,
       thinkingConfig
     }
   });
@@ -126,8 +185,10 @@ export async function generateMaeMorChatReply(
   const calls = response.functionCalls ?? [];
   const tarotCall = calls.find((c) => c.name === "suggest_tarot_session");
   const palmCall = calls.find((c) => c.name === "suggest_palm_reading");
-  let suggestTarotTopic: string | null = null;
+  const companionCall = calls.find((c) => c.name === "suggest_companion_session");
+  const eventCall = calls.find((c) => c.name === "save_upcoming_event");
 
+  let suggestTarotTopic: string | null = null;
   if (tarotCall) {
     const rawTopic = tarotCall.args?.topic;
     suggestTarotTopic =
@@ -138,23 +199,58 @@ export async function generateMaeMorChatReply(
 
   const suggestPalm = Boolean(palmCall);
 
+  let suggestCompanionTopic: string | null = null;
+  if (companionCall && !suggestPalm && !suggestTarotTopic) {
+    const rawTopic = companionCall.args?.topic;
+    suggestCompanionTopic =
+      typeof rawTopic === "string" && rawTopic.trim().length > 0
+        ? rawTopic.trim()
+        : "พูดคุยระบายความรู้สึก";
+  }
+
+  let savedEvent: { title: string; eventDate: string } | null = null;
+  if (eventCall && !user.memory_opt_out) {
+    const rawTitle = typeof eventCall.args?.title === "string" ? eventCall.args.title : "";
+    const rawDate =
+      typeof eventCall.args?.event_date === "string" ? eventCall.args.event_date : "";
+    const rawNote = typeof eventCall.args?.note === "string" ? eventCall.args.note : null;
+    if (rawTitle.trim() && rawDate.trim()) {
+      const res = await saveUpcomingEventForUser(user.line_user_id, {
+        title: rawTitle,
+        eventDate: rawDate,
+        note: rawNote
+      }).catch(() => ({ saved: false, eventDate: null, title: "" }));
+      if (res.saved && res.eventDate) {
+        savedEvent = { title: res.title, eventDate: res.eventDate };
+      }
+    }
+  }
+
   const parts = response.candidates?.[0]?.content?.parts ?? [];
   const rawText = parts
     .map((p) => (typeof p.text === "string" ? p.text : ""))
     .join("")
     .trim();
-  const replyText = suggestPalm
-    ? rawText ||
-      "เรื่องดูลายมือให้หมอดูคำออยช่วยสแกนวิเคราะห์ 6 เส้นสำคัญบนฝ่ามือให้นะคะ กดปุ่มเข้าห้องสแกนดูลายมือด้านล่างได้เลยค่ะ"
-    : suggestTarotTopic
+
+  const replyText = savedEvent && !rawText
+    ? `บันทึกนัด "${savedEvent.title}" วันที่ ${savedEvent.eventDate} ไว้ในระบบเตือนให้เรียบร้อยแล้วนะคะ`
+    : suggestPalm
       ? rawText ||
-        `เรื่อง "${suggestTarotTopic}" เชิญตั้งจิตเปิดไพ่ทาโร่ 78 ใบกับเซีย (Seer) ในห้องดูดวง Mootiverse ได้เลยค่ะ กดปุ่มด้านล่างเพื่อเข้าห้องนะคะ`
-      : rawText ||
-        "Mootiverse รับฟังอยู่นะคะ เล่าให้ฟังเพิ่มได้เลย หรืออยากเปิดไพ่กับเซีย / สแกนลายมือกับหมอดูคำออย บอกได้ตลอดค่ะ";
+        "เรื่องดูลายมือให้หมอดูคำออยช่วยสแกนวิเคราะห์ 6 เส้นสำคัญบนฝ่ามือให้นะคะ กดปุ่มเข้าห้องสแกนดูลายมือด้านล่างได้เลยค่ะ"
+      : suggestTarotTopic
+        ? rawText ||
+          `เรื่อง "${suggestTarotTopic}" เชิญตั้งจิตเปิดไพ่ทาโร่ 78 ใบกับเซีย (Seer) ในห้องดูดวง Mootiverse ได้เลยค่ะ กดปุ่มด้านล่างเพื่อเข้าห้องนะคะ`
+        : suggestCompanionTopic
+          ? rawText ||
+            "ฟังอยู่ตรงนี้นะคะ พิมพ์เล่าต่อในแชตนี้ได้เต็มที่เลย หรือถ้าอยากคุยในพื้นที่เงียบๆ กับ \"อุ่นใจ\" แบบไม่มีการดูดวง กดเข้ามุมพักใจด้านล่างได้เลยค่ะ"
+          : rawText ||
+            "Mootiverse รับฟังอยู่นะคะ พิมพ์เล่าเรื่องที่อยู่ในใจ ฝากเตือนนัด หรือบอกให้เปิดไพ่/สแกนลายมือได้เลยค่ะ";
 
   return {
     replyText,
     suggestTarotTopic,
-    suggestPalm
+    suggestPalm,
+    suggestCompanionTopic,
+    savedEvent
   };
 }

@@ -3,13 +3,16 @@ import {
   ArrowDown,
   ArrowLeft,
   BookOpen,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   ChevronUp,
   Clock,
+  Copy,
   ExternalLink,
   Hand,
+  HeartHandshake,
   History,
   LogIn,
   MessageCircle,
@@ -26,6 +29,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AdminPanel } from "./components/AdminPanel";
+import { CompanionChatMode } from "./components/CompanionChatMode";
 import { HistoryPanel } from "./components/HistoryPanel";
 import { HoldToSpeakButton } from "./components/HoldToSpeakButton";
 import { InCallPalmBoard } from "./components/InCallPalmBoard";
@@ -37,7 +41,7 @@ import { InlineShareCard } from "./components/ShareCardModal";
 import { TalkingAvatar } from "./components/TalkingAvatar";
 import { TarotBoard } from "./components/TarotBoard";
 import { TextTarotMode } from "./components/TextTarotMode";
-import { useLiffEnv } from "./hooks/useLiffEnv";
+import { getEffectiveLiffSearchParams, useLiffEnv } from "./hooks/useLiffEnv";
 import { useVoiceRoom } from "./hooks/useVoiceRoom";
 import { flushLineSummary } from "./lib/session-summary";
 import type { ShareCardData } from "./lib/share-card-canvas";
@@ -46,6 +50,9 @@ import {
   type FortuneTellerId,
   getFortuneTeller
 } from "./lib/tellers";
+
+const LINE_OA_ID = "@277latva";
+const LINE_OA_ADD_URL = "https://line.me/R/ti/p/@277latva";
 
 interface LastDisciplineReading {
   sessionId: string;
@@ -117,7 +124,7 @@ function formatDuration(seconds: number): string {
 export function App() {
   const liffEnv = useLiffEnv();
   const [selectedTellerId, setSelectedTellerId] = useState<FortuneTellerId>(() => {
-    const params = new URLSearchParams(window.location.search);
+    const params = getEffectiveLiffSearchParams();
     const tellerParam = params.get("teller");
     const modeParam = params.get("mode");
     if (modeParam === "silent" || modeParam === "palm" || tellerParam === "pan") {
@@ -126,10 +133,13 @@ export function App() {
     if (modeParam === "text" || tellerParam === "seer") {
       return "seer";
     }
+    if (modeParam === "companion" || tellerParam === "ounjai") {
+      return "ounjai";
+    }
     try {
-      return window.localStorage.getItem("mootiverse_teller_id") === "seer"
-        ? "seer"
-        : "pan";
+      const saved = window.localStorage.getItem("mootiverse_teller_id");
+      if (saved === "seer" || saved === "ounjai") return saved;
+      return "pan";
     } catch {
       return "pan";
     }
@@ -157,32 +167,87 @@ export function App() {
   const [portraitBroken, setPortraitBroken] = useState(false);
   const [meStatus, setMeStatus] = useState<MeStatus | null>(null);
   const [resolvingMemoryMoment, setResolvingMemoryMoment] = useState(false);
+  const [copiedLineId, setCopiedLineId] = useState(false);
+  const handleCopyLineId = useCallback(async () => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(LINE_OA_ID);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = LINE_OA_ID;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      setCopiedLineId(true);
+      window.setTimeout(() => setCopiedLineId(false), 2500);
+    } catch {
+      // Ignore clipboard failures in restricted webviews
+    }
+  }, []);
   const isAdmin = meStatus?.isAdmin ?? false;
-  const [roomMode, setRoomMode] = useState<"voice" | "text" | "palm">(() => {
-    const params = new URLSearchParams(window.location.search);
+  const [roomMode, setRoomMode] = useState<"voice" | "text" | "palm" | "companion">(() => {
+    const params = getEffectiveLiffSearchParams();
     const modeParam = params.get("mode");
     if (modeParam === "palm") return "palm";
     if (modeParam === "text") return "text";
+    if (modeParam === "companion") return "companion";
     return "voice";
   });
   const [preferSilentMode] = useState(
-    () => new URLSearchParams(window.location.search).get("mode") === "silent"
+    () => getEffectiveLiffSearchParams().get("mode") === "silent"
   );
   const [hasPickedTeller, setHasPickedTeller] = useState(() => {
-    const params = new URLSearchParams(window.location.search);
+    const params = getEffectiveLiffSearchParams();
     const t = params.get("teller");
     const m = params.get("mode");
-    return t === "pan" || t === "seer" || m === "text" || m === "palm";
+    return (
+      t === "pan" ||
+      t === "seer" ||
+      t === "ounjai" ||
+      m === "text" ||
+      m === "palm" ||
+      m === "companion"
+    );
   });
   const [textSessionActive, setTextSessionActive] = useState(false);
   const [palmSessionActive, setPalmSessionActive] = useState(false);
+  const [companionSessionActive, setCompanionSessionActive] = useState(false);
+  const [enteringLineCompanion, setEnteringLineCompanion] = useState(false);
+
+  const handleEnterLineCompanionChat = useCallback(async () => {
+    if (liffEnv.isInClient && liffEnv.idToken) {
+      setEnteringLineCompanion(true);
+      try {
+        await Promise.race([
+          fetch("/api/sessions/companion/enter-line", {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${liffEnv.idToken}`,
+              "Content-Type": "application/json"
+            },
+            keepalive: true
+          }).catch(() => null),
+          new Promise((resolve) => setTimeout(resolve, 1200))
+        ]);
+      } finally {
+        setEnteringLineCompanion(false);
+      }
+      liffEnv.closeWindow();
+      return;
+    }
+    setRoomMode("companion");
+  }, [liffEnv]);
   const [lastPalmShareData, setLastPalmShareData] = useState<ShareCardData | null>(null);
   const [initialShareDaily, setInitialShareDaily] = useState(() => {
-    const params = new URLSearchParams(window.location.search);
+    const params = getEffectiveLiffSearchParams();
     return params.get("share") === "daily";
   });
   const [activeTab, setActiveTab] = useState<"room" | "history" | "admin">(() => {
-    const params = new URLSearchParams(window.location.search);
+    const params = getEffectiveLiffSearchParams();
     if (params.get("tab") === "history" || params.get("share") === "daily") {
       return "history";
     }
@@ -218,7 +283,7 @@ export function App() {
           memoryMoment: data.memoryMoment ?? null
         };
         setMeStatus(normalized);
-        const requestedTab = new URLSearchParams(window.location.search).get("tab");
+        const requestedTab = getEffectiveLiffSearchParams().get("tab");
         if (normalized.isAdmin && requestedTab === "admin") {
           setActiveTab("admin");
         }
@@ -283,7 +348,7 @@ export function App() {
   }, [liffEnv.idToken, room.lastEndedSessionId]);
 
   const isDebugMode =
-    new URLSearchParams(window.location.search).get("debug") === "1";
+    getEffectiveLiffSearchParams().get("debug") === "1";
 
   const [volumePopoverOpen, setVolumePopoverOpen] = useState(false);
   const [userScrolledUp, setUserScrolledUp] = useState(false);
@@ -365,17 +430,22 @@ export function App() {
     room.status === "connecting" ||
     room.status === "connected" ||
     textSessionActive ||
-    palmSessionActive;
+    palmSessionActive ||
+    companionSessionActive;
   const needsLineLogin =
     liffEnv.liffIdConfigured && liffEnv.ready && !liffEnv.isLoggedIn;
   const blockedReason = !meStatus
     ? null
     : !meStatus.isBetaAllowed
-      ? "ห้องดูดวงส่วนตัวเปิดรับเฉพาะสมาชิกที่ได้รับเชิญ กรุณาแจ้งทีมงานเปิดสิทธิ์ให้ก่อนนะคะ"
+      ? "ห้องสนทนาเปิดรับเฉพาะสมาชิกที่ได้รับเชิญ กรุณาแจ้งทีมงานเปิดสิทธิ์ให้ก่อนนะคะ"
       : meStatus.quota.exhausted
-        ? `วันนี้คุณดูดวงครบ ${meStatus.quota.used}/${meStatus.quota.limit} รอบแล้วนะคะ เพื่อให้พลังงานและคำทำนายแม่นยำ พรุ่งนี้ค่อยมาดูใหม่ หรืออ่านบันทึกย้อนหลังได้เลยค่ะ`
+        ? activeTeller.discipline === "companion"
+          ? `รอบโทรคุยเสียงวันนี้ครบ ${meStatus.quota.used}/${meStatus.quota.limit} รอบแล้วนะคะ แต่คุณยังพิมพ์คุยกับอุ่นใจในแชต LINE ได้ฟรีต่อเลยค่ะ`
+          : `วันนี้คุณดูดวงครบ ${meStatus.quota.used}/${meStatus.quota.limit} รอบแล้วนะคะ เพื่อให้พลังงานและคำทำนายแม่นยำ พรุ่งนี้ค่อยมาดูใหม่ หรือพิมพ์คุยกับอุ่นใจในแชต LINE ได้ต่อเลยค่ะ`
         : meStatus.globalQuota?.exhausted
-          ? `วันนี้ห้องดูดวงเปิดให้บริการครบโควตาทั้งระบบ (${meStatus.globalQuota.limit} รอบ/วัน) แล้วนะคะ พรุ่งนี้ค่อยกลับมาดูดวงใหม่ หรืออ่านบันทึกย้อนหลังได้เลยค่ะ`
+          ? activeTeller.discipline === "companion"
+            ? `รอบโทรคุยเสียงวันนี้ครบโควตาทั้งระบบ (${meStatus.globalQuota.limit} รอบ/วัน) แล้วนะคะ แต่คุณยังพิมพ์คุยกับอุ่นใจในแชต LINE ได้ฟรีต่อเลยค่ะ`
+            : `วันนี้ห้องดูดวงเปิดให้บริการครบโควตาทั้งระบบ (${meStatus.globalQuota.limit} รอบ/วัน) แล้วนะคะ พรุ่งนี้ค่อยกลับมาดูดวงใหม่ หรือพิมพ์คุยกับอุ่นใจในแชต LINE ได้ต่อเลยค่ะ`
           : null;
   const showIosFallback =
     room.errorInfo?.kind === "mic_permission" ||
@@ -396,7 +466,7 @@ export function App() {
       return "เชื่อมต่อห้องเสียงไม่สำเร็จ";
     }
     if (room.palmScanRequest) {
-      return "เตรียมถ่ายหรือเลือกรูปฝ่ามือด้านล่าง";
+      return "วางฝ่ามือหน้ากล้องเพื่อสแกนอัตโนมัติ";
     }
     if (room.cardDrawRequest) {
       return "ตั้งจิตเลือกไพ่ทาโร่บนสำรับด้านล่าง";
@@ -509,6 +579,117 @@ export function App() {
       )}
     </>
   );
+
+  const isLineUa =
+    typeof navigator !== "undefined" && /line\//i.test(navigator.userAgent);
+  const showExternalLineGate =
+    !isDebugMode &&
+    ((liffEnv.ready && !liffEnv.isInClient) || (!liffEnv.ready && !isLineUa));
+
+  if (showExternalLineGate) {
+    return (
+      <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col justify-between px-5 py-8">
+        <div className="my-auto space-y-6 text-center">
+          <div className="space-y-3">
+            <img
+              src="/images/mootiverse-mark.png?v=2"
+              alt="Mootiverse"
+              className="mx-auto h-20 w-20 rounded-full object-cover ring-2 ring-[#D4AF6A]/70 shadow-[0_0_24px_rgba(212,175,106,0.3)]"
+            />
+            <div>
+              <h1 className="font-display text-2xl font-semibold text-[#F5F0FA]">
+                Mootiverse · มูติเวิร์ส
+              </h1>
+              <p className="mt-1 text-xs font-medium text-[#ECD29E]">
+                ดูดวงครบ &amp; มุมพักใจรับฟัง 24 ชม. ใน LINE เดียว · ทดลองใช้ฟรี
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-3 rounded-2xl border border-[#2E2245] bg-[#140E20] p-4 text-left">
+            <div className="flex items-start gap-3">
+              <Hand className="mt-0.5 h-4 w-4 shrink-0 text-[#D4AF6A]" />
+              <div className="text-xs leading-relaxed text-[#D9CFE8]">
+                <span className="font-semibold text-[#F5F0FA]">สแกนลายมือ 6 เส้นสด</span>{" "}
+                — จับตำแหน่งฝ่ามือจริง พร้อมโหมดขาวดำเน้นร่องมือ
+              </div>
+            </div>
+            <div className="flex items-start gap-3">
+              <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[#D4AF6A]" />
+              <div className="text-xs leading-relaxed text-[#D9CFE8]">
+                <span className="font-semibold text-[#F5F0FA]">ไพ่ทาโร่ 78 ใบ + ตำราจริง</span>{" "}
+                — แยกสุ่มไพ่ฝั่งระบบ ทักตรงจุด ไม่อวย
+              </div>
+            </div>
+            <div className="flex items-start gap-3">
+              <Phone className="mt-0.5 h-4 w-4 shrink-0 text-[#D4AF6A]" />
+              <div className="text-xs leading-relaxed text-[#D9CFE8]">
+                <span className="font-semibold text-[#F5F0FA]">โทรคุยสด &amp; จำเรื่องเดิมได้</span>{" "}
+                — คุยต่อเนื่องข้ามรอบพร้อมสมุดบันทึกดวง
+              </div>
+            </div>
+            <div className="flex items-start gap-3">
+              <HeartHandshake className="mt-0.5 h-4 w-4 shrink-0 text-[#6EC29C]" />
+              <div className="text-xs leading-relaxed text-[#D9CFE8]">
+                <span className="font-semibold text-[#F5F0FA]">มุมพักใจ · อุ่นใจ (ไม่ดูดวง)</span>{" "}
+                — พื้นที่รับฟังไม่ตัดสิน พิมพ์หรือโทรคุยระบายได้ 24 ชม. (เพื่อนรับฟัง AI เบื้องต้น ไม่ใช่แพทย์)
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-2.5">
+            <a
+              href={LINE_OA_ADD_URL}
+              className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#6EC29C] py-4 text-base font-semibold text-[#0B0712] shadow-[0_10px_28px_rgba(110,194,156,0.28)] transition hover:opacity-95"
+            >
+              <MessageCircle className="h-5 w-5" />
+              <span>เปิดใช้งานฟรีใน LINE ({LINE_OA_ID})</span>
+              <ExternalLink className="h-4 w-4" />
+            </a>
+
+            <button
+              type="button"
+              onClick={() => void handleCopyLineId()}
+              className="flex w-full items-center justify-center gap-2 rounded-2xl border border-[#2E2245] bg-[#140E20] py-3 text-xs font-medium text-[#ECD29E] transition hover:border-[#D4AF6A]/60"
+            >
+              {copiedLineId ? (
+                <>
+                  <Check className="h-4 w-4 text-[#6EC29C]" />
+                  <span className="text-[#6EC29C]">
+                    คัดลอก {LINE_OA_ID} แล้ว — ค้นหาใน LINE ได้เลย
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-4 w-4" />
+                  <span>คัดลอก LINE ID: {LINE_OA_ID}</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        <p className="pt-6 text-center text-[11px] leading-relaxed text-[#8E80A8]">
+          เปิดใช้งานผ่านแอป LINE เพื่อสแกนลายมือ โทรคุยสด คุยกับอุ่นใจ และรับบันทึกในแชตได้ครบทุกฟังก์ชัน
+        </p>
+      </div>
+    );
+  }
+
+  if (isLineUa && liffEnv.liffIdConfigured && !liffEnv.ready) {
+    return (
+      <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col items-center justify-center px-5 text-center">
+        <img
+          src="/images/mootiverse-mark.png?v=2"
+          alt="Mootiverse"
+          className="h-14 w-14 animate-pulse rounded-full object-cover ring-1 ring-[#D4AF6A]/65"
+        />
+        <p className="mt-3 text-xs font-medium text-[#D9CFE8]">
+          กำลังเปิดห้องสนทนา...
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -751,12 +932,12 @@ export function App() {
           <div className="space-y-4">
             <div className="text-left">
               <h2 className="font-display text-lg font-semibold text-[#F5F0FA]">
-                เลือกหมอดูประจำรอบนี้
+                เลือกหมอดูหรือมุมพักใจ
               </h2>
               <p className="mt-0.5 text-xs text-[#B0A2C6]">
                 {preferSilentMode
-                  ? "เลือกศาสตร์ที่ต้องการตรวจดวงชะตาแบบไม่โทรได้เลยค่ะ"
-                  : "เลือกหมอดูและศาสตร์ที่ตรงใจคุณในจักรวาล Mootiverse"}
+                  ? "เลือกศาสตร์ดูดวงหรือมุมพักใจแบบไม่โทรได้เลยค่ะ"
+                  : "เลือกหมอดูหรือมุมพักใจที่ตรงกับความรู้สึกของคุณในจักรวาล Mootiverse"}
               </p>
             </div>
 
@@ -779,9 +960,10 @@ export function App() {
               </div>
             )}
 
-            <div className="space-y-3.5">
-              {FORTUNE_TELLERS.map((t) => {
+            {(() => {
+              const renderTellerCard = (t: (typeof FORTUNE_TELLERS)[number]) => {
                 const isPalmistry = t.discipline === "palmistry";
+                const isCompanion = t.discipline === "companion";
                 return (
                   <button
                     key={t.id}
@@ -789,13 +971,19 @@ export function App() {
                     onClick={() => {
                       handleSelectTeller(t.id);
                       setHasPickedTeller(true);
-                      if (preferSilentMode) {
+                      if (isCompanion) {
+                        setRoomMode("voice");
+                      } else if (preferSilentMode) {
                         setRoomMode(isPalmistry ? "palm" : "text");
                       } else {
                         setRoomMode("voice");
                       }
                     }}
-                    className="group w-full overflow-hidden rounded-2xl border border-[#2E2245] bg-[#140E20] text-left shadow-[0_14px_34px_rgba(0,0,0,0.55)] transition hover:border-[#D4AF6A]/75"
+                    className={`group w-full overflow-hidden rounded-2xl border bg-[#140E20] text-left shadow-[0_14px_34px_rgba(0,0,0,0.55)] transition ${
+                      isCompanion
+                        ? "border-[#6EC29C]/40 hover:border-[#6EC29C]/80"
+                        : "border-[#2E2245] hover:border-[#D4AF6A]/75"
+                    }`}
                   >
                     <div className="relative h-48 w-full overflow-hidden bg-[#1E1530]">
                       <img
@@ -804,9 +992,17 @@ export function App() {
                         className="h-full w-full object-cover object-top transition duration-300 group-hover:scale-[1.02]"
                       />
                       <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#140E20] via-[#140E20]/25 to-transparent" />
-                      <span className="absolute top-3 left-3 inline-flex items-center gap-1 rounded-full border border-[#D4AF6A]/50 bg-[#0B0712]/80 px-2.5 py-1 text-[11px] font-semibold text-[#ECD29E] backdrop-blur-sm">
+                      <span
+                        className={`absolute top-3 left-3 inline-flex items-center gap-1 rounded-full border bg-[#0B0712]/80 px-2.5 py-1 text-[11px] font-semibold backdrop-blur-sm ${
+                          isCompanion
+                            ? "border-[#6EC29C]/55 text-[#9EE3C4]"
+                            : "border-[#D4AF6A]/50 text-[#ECD29E]"
+                        }`}
+                      >
                         {isPalmistry ? (
                           <Hand className="h-3 w-3" />
+                        ) : isCompanion ? (
+                          <HeartHandshake className="h-3 w-3" />
                         ) : (
                           <BookOpen className="h-3 w-3" />
                         )}
@@ -822,12 +1018,20 @@ export function App() {
                         <h3 className="font-display text-lg font-semibold text-[#F5F0FA]">
                           {t.name}
                         </h3>
-                        <span className="inline-flex items-center gap-1 rounded-xl bg-[#D4AF6A] px-3 py-1.5 text-xs font-semibold text-[#0B0712] transition group-hover:bg-[#ECD29E]">
-                          {preferSilentMode
-                            ? isPalmistry
-                              ? "สแกนลายมือ"
-                              : "เปิดไพ่ถาม"
-                            : `เลือกดูกับ${t.shortName}`}
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold text-[#0B0712] transition ${
+                            isCompanion
+                              ? "bg-[#6EC29C] group-hover:opacity-95"
+                              : "bg-[#D4AF6A] group-hover:bg-[#ECD29E]"
+                          }`}
+                        >
+                          {isCompanion
+                            ? "โทร / คุยกับอุ่นใจ"
+                            : preferSilentMode
+                              ? isPalmistry
+                                ? "สแกนลายมือ"
+                                : "เปิดไพ่ถาม"
+                              : `เลือกดูกับ${t.shortName}`}
                           <ChevronRight className="h-3.5 w-3.5" />
                         </span>
                       </div>
@@ -839,7 +1043,9 @@ export function App() {
                           meStatus?.lastReadings?.byDiscipline?.[t.discipline] ??
                           (isPalmistry
                             ? meStatus?.lastReadings?.palmistry
-                            : meStatus?.lastReadings?.tarot);
+                            : isCompanion
+                              ? undefined
+                              : meStatus?.lastReadings?.tarot);
                         return last ? (
                           <div className="flex items-center gap-1.5 rounded-xl border border-[#2E2245] bg-[#0B0712]/75 px-2.5 py-1.5 text-[11px] text-[#B0A2C6]">
                             <History className="h-3 w-3 shrink-0 text-[#ECD29E]" />
@@ -852,82 +1058,123 @@ export function App() {
                           </div>
                         ) : meStatus ? (
                           <div className="flex items-center gap-1.5 text-[11px] text-[#B0A2C6]">
-                            <Sparkles className="h-3 w-3 shrink-0 text-[#B8A3E3]" />
-                            <span>ยังไม่เคยดูกับ{t.shortName}</span>
+                            <Sparkles
+                              className={`h-3 w-3 shrink-0 ${
+                                isCompanion ? "text-[#6EC29C]" : "text-[#B8A3E3]"
+                              }`}
+                            />
+                            <span>
+                              {isCompanion
+                                ? "พื้นที่ปลอดภัยรับฟังไม่ตัดสิน (ไม่ดูดวง)"
+                                : `ยังไม่เคยดูกับ${t.shortName}`}
+                            </span>
                           </div>
                         ) : null;
                       })()}
                     </div>
                   </button>
                 );
-              })}
-            </div>
+              };
+
+              const fortuneTellers = FORTUNE_TELLERS.filter(
+                (t) => t.discipline !== "companion"
+              );
+              const companionTellers = FORTUNE_TELLERS.filter(
+                (t) => t.discipline === "companion"
+              );
+
+              return (
+                <>
+                  <div className="space-y-3.5">
+                    {fortuneTellers.map(renderTellerCard)}
+                  </div>
+                  {companionTellers.length > 0 && (
+                    <div className="space-y-2.5 pt-2">
+                      <div className="flex items-center gap-2.5">
+                        <div className="h-px flex-1 bg-[#2E2245]" />
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#6EC29C]">
+                          <HeartHandshake className="h-3.5 w-3.5" />
+                          มุมพักใจ · รับฟังไม่ตัดสิน (ไม่ดูดวง)
+                        </span>
+                        <div className="h-px flex-1 bg-[#2E2245]" />
+                      </div>
+                      <div className="space-y-3.5">
+                        {companionTellers.map(renderTellerCard)}
+                      </div>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
             <p className="text-center text-[11px] leading-relaxed text-[#B0A2C6]">
-              ดูทั้ง 2 ศาสตร์วันเดียวกันได้ — ลายมือดูแผนที่ชีวิตระยะยาว · ไพ่ทาโร่ดูสถานการณ์เฉพาะหน้า
+              ดูดวงลายมือ/ไพ่ หรือพักใจคุยระบายกับอุ่นใจได้ในที่เดียว — แยกศาสตร์ชัดเจนไม่ปนกัน
             </p>
           </div>
         </main>
-      ) : roomMode === "palm" || roomMode === "text" ? (
+      ) : roomMode === "palm" || roomMode === "text" || roomMode === "companion" ? (
         <main className="flex flex-1 flex-col pb-4">
-          {!palmSessionActive && !textSessionActive && (
+          {!palmSessionActive && !textSessionActive && !companionSessionActive && (
             <div className="mb-3 space-y-2.5">
               <button
                 type="button"
                 onClick={() => {
                   setPalmSessionActive(false);
                   setTextSessionActive(false);
+                  setCompanionSessionActive(false);
                   setRoomMode("voice");
                   setHasPickedTeller(false);
                 }}
                 className="inline-flex items-center gap-1.5 text-xs font-medium text-[#B0A2C6] transition hover:text-[#ECD29E]"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
-                เปลี่ยนหมอดู
+                เปลี่ยนผู้ดูแล / หมอดู
               </button>
-              <div
-                role="tablist"
-                aria-label="เลือกโหมดดูดวงแบบไม่โทร"
-                className="grid grid-cols-2 gap-1.5 rounded-2xl border border-[#2E2245] bg-[#140E20] p-1"
-              >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={roomMode === "palm"}
-                onClick={() => {
-                  setRoomMode("palm");
-                  handleSelectTeller("pan");
-                }}
-                className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-semibold transition ${
-                  roomMode === "palm"
-                    ? "bg-[#1E1530] text-[#ECD29E] ring-1 ring-[#D4AF6A]/65"
-                    : "text-[#B0A2C6] hover:text-[#F5F0FA]"
-                }`}
-              >
-                <Hand className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">สแกนลายมือ · คำออย</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={roomMode === "text"}
-                onClick={() => {
-                  setRoomMode("text");
-                  handleSelectTeller("seer");
-                }}
-                className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-semibold transition ${
-                  roomMode === "text"
-                    ? "bg-[#1E1530] text-[#ECD29E] ring-1 ring-[#D4AF6A]/65"
-                    : "text-[#B0A2C6] hover:text-[#F5F0FA]"
-                }`}
-              >
-                <BookOpen className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">พิมพ์ถามไพ่ · เซีย</span>
-              </button>
-            </div>
+              {(roomMode === "palm" || roomMode === "text") && (
+                <div
+                  role="tablist"
+                  aria-label="เลือกโหมดดูดวงแบบไม่โทร"
+                  className="grid grid-cols-2 gap-1 rounded-2xl border border-[#2E2245] bg-[#140E20] p-1"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={roomMode === "palm"}
+                    onClick={() => {
+                      setRoomMode("palm");
+                      handleSelectTeller("pan");
+                    }}
+                    className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-2 py-2 text-xs font-semibold transition ${
+                      roomMode === "palm"
+                        ? "bg-[#1E1530] text-[#ECD29E] ring-1 ring-[#D4AF6A]/65"
+                        : "text-[#B0A2C6] hover:text-[#F5F0FA]"
+                    }`}
+                  >
+                    <Hand className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">ลายมือ</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={roomMode === "text"}
+                    onClick={() => {
+                      setRoomMode("text");
+                      handleSelectTeller("seer");
+                    }}
+                    className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-2 py-2 text-xs font-semibold transition ${
+                      roomMode === "text"
+                        ? "bg-[#1E1530] text-[#ECD29E] ring-1 ring-[#D4AF6A]/65"
+                        : "text-[#B0A2C6] hover:text-[#F5F0FA]"
+                    }`}
+                  >
+                    <BookOpen className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">ไพ่ทาโรต์</span>
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
-          {blockedReason && !palmSessionActive && !textSessionActive && (
+          {blockedReason && !palmSessionActive && !textSessionActive && !companionSessionActive && (
             <div className="mb-3 rounded-2xl border border-[#E07A85]/45 bg-[#27131D] p-3.5 text-left text-xs text-[#F5F0FA]">
               <div className="flex items-start gap-2.5">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#E07A85]" />
@@ -938,6 +1185,7 @@ export function App() {
                     onClick={() => {
                       setPalmSessionActive(false);
                       setTextSessionActive(false);
+                      setCompanionSessionActive(false);
                       setRoomMode("voice");
                       setActiveTab("history");
                     }}
@@ -951,7 +1199,29 @@ export function App() {
             </div>
           )}
 
-          {roomMode === "palm" ? (
+          {roomMode === "companion" ? (
+            <CompanionChatMode
+              idToken={liffEnv.idToken}
+              isLoggedIn={liffEnv.isLoggedIn}
+              liffIdConfigured={liffEnv.liffIdConfigured}
+              initialTopic={liffEnv.initialTopic}
+              blockedReason={blockedReason}
+              teller={getFortuneTeller("ounjai")}
+              onLogin={liffEnv.login}
+              onActiveChange={setCompanionSessionActive}
+              onBackToHome={() => {
+                setCompanionSessionActive(false);
+                setRoomMode("voice");
+                setHasPickedTeller(false);
+              }}
+              onStartVoiceCall={() => {
+                handleSelectTeller("ounjai");
+                setCompanionSessionActive(false);
+                setRoomMode("voice");
+                void room.connect({ fortuneTellerId: "ounjai" });
+              }}
+            />
+          ) : roomMode === "palm" ? (
             <PalmReaderMode
               idToken={liffEnv.idToken}
               isLoggedIn={liffEnv.isLoggedIn}
@@ -1064,11 +1334,31 @@ export function App() {
                   return null;
                 })()}
 
+                {activeTeller.discipline === "companion" && (
+                  <div className="flex items-start gap-3 rounded-2xl border border-[#6EC29C]/35 bg-[#0E221D]/75 p-4 text-left">
+                    <HeartHandshake className="mt-0.5 h-4 w-4 shrink-0 text-[#6EC29C]" />
+                    <div className="space-y-1 text-xs">
+                      <p className="font-semibold text-[#9EE3C4]">
+                        ขอบคุณที่แวะมาพักใจกับอุ่นใจนะคะ
+                      </p>
+                      <p className="leading-relaxed text-[#D9CFE8]">
+                        ระบบกำลังจัดทำบันทึกกำลังใจส่งเข้าแชต LINE ให้คุณ (เมื่อคุยครบ 3 รอบขึ้นไป) และหากต้องการพิมพ์คุยต่อ กดกลับไปแชต LINE ด้านล่างได้ทันทีค่ะ
+                      </p>
+                    </div>
+                  </div>
+                )}
+
                 {/* 3. Quick Feedback */}
                 {liffEnv.idToken && (
                   <SessionFeedbackCard
                     sessionId={room.lastEndedSessionId}
-                    mode={room.lastEndedWasPalm ? "palm" : "voice"}
+                    mode={
+                      activeTeller.discipline === "companion"
+                        ? "companion"
+                        : room.lastEndedWasPalm
+                          ? "palm"
+                          : "voice"
+                    }
                     idToken={liffEnv.idToken}
                     tellerName={activeTeller.name}
                     tellerShortName={activeTeller.shortName}
@@ -1126,11 +1416,16 @@ export function App() {
                 <div className="flex items-center justify-between gap-2">
                   <button
                     type="button"
-                    onClick={() => setHasPickedTeller(false)}
+                    onClick={() => {
+                      room.clearDisconnectNotice();
+                      setHasPickedTeller(false);
+                    }}
                     className="inline-flex items-center gap-1.5 rounded-xl border border-[#2E2245] bg-[#140E20] px-3 py-1.5 text-xs font-medium text-[#ECD29E] transition hover:border-[#D4AF6A]"
                   >
                     <ArrowLeft className="h-3.5 w-3.5" />
-                    เปลี่ยนหมอดู
+                    {activeTeller.discipline === "companion"
+                      ? "เปลี่ยนห้อง / หมอดู"
+                      : "เปลี่ยนหมอดู"}
                   </button>
                   <span className="rounded-full border border-[#433263] bg-[#1E1530] px-2.5 py-1 text-[11px] font-medium text-[#D9CFE8]">
                     {activeTeller.badge}
@@ -1282,52 +1577,86 @@ export function App() {
                 {/* Primary Action adapts symmetrically to activeTeller.discipline */}
                 <section className="space-y-2">
                   {needsLineLogin ? (
-                    <button
-                      type="button"
-                      onClick={liffEnv.login}
-                      className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#6EC29C] py-3.5 text-sm font-semibold text-[#0B0712] transition hover:opacity-95"
-                    >
-                      <LogIn className="h-4 w-4" /> เข้าสู่ระบบด้วย LINE
-                    </button>
+                    <div className="space-y-2">
+                      <button
+                        type="button"
+                        onClick={liffEnv.login}
+                        className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#6EC29C] py-3.5 text-sm font-semibold text-[#0B0712] transition hover:opacity-95"
+                      >
+                        <LogIn className="h-4 w-4" /> เข้าสู่ระบบด้วย LINE
+                      </button>
+                      {!liffEnv.isInClient && (
+                        <a
+                          href={LINE_OA_ADD_URL}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex w-full items-center justify-center gap-1.5 rounded-2xl border border-[#2E2245] bg-[#140E20] py-2.5 text-xs font-medium text-[#6EC29C] transition hover:border-[#6EC29C]/60"
+                        >
+                          <span>หรือเปิดผ่าน LINE OA (@277latva) โดยตรง</span>
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        </a>
+                      )}
+                    </div>
                   ) : (
                     <button
                       type="button"
                       disabled={!liffEnv.ready || Boolean(blockedReason)}
                       onClick={() => void room.connect()}
-                      className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#D4AF6A] py-3.5 text-sm font-semibold text-[#0B0712] transition hover:bg-[#ECD29E] disabled:cursor-not-allowed disabled:opacity-45"
+                      className={`flex w-full items-center justify-center gap-2 rounded-2xl py-3.5 text-sm font-semibold text-[#0B0712] transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                        activeTeller.discipline === "companion"
+                          ? "bg-[#6EC29C] hover:opacity-95"
+                          : "bg-[#D4AF6A] hover:bg-[#ECD29E]"
+                      }`}
                     >
                       <Phone className="h-4 w-4" />
                       {!meStatus
-                        ? `โทรสนทนากับ${activeTeller.name}`
+                        ? activeTeller.discipline === "companion"
+                          ? "โทรคุยกับอุ่นใจ"
+                          : `โทรสนทนากับ${activeTeller.name}`
                         : !meStatus.isBetaAllowed
                           ? "รอแอดมินเปิดสิทธิ์"
                           : meStatus.quota.exhausted
-                            ? "รอบดูดวงวันนี้ครบแล้ว"
-                            : `โทรสนทนากับ${activeTeller.name}`}
+                            ? "รอบโทรคุยวันนี้ครบแล้ว"
+                            : activeTeller.discipline === "companion"
+                              ? "โทรคุยกับอุ่นใจ"
+                              : `โทรสนทนากับ${activeTeller.name}`}
                     </button>
                   )}
 
                   <p className="text-center text-xs text-[#B0A2C6]">
                     {activeTeller.discipline === "palmistry"
                       ? "ในสายให้กดปุ่มไมค์ค้างไว้ขณะพูด คุยเสร็จแล้วคำออยจะให้สแกนฝ่ามือกลางสายค่ะ"
-                      : `ในสายให้กดปุ่มไมค์ค้างไว้ขณะพูด ปล่อยนิ้วเพื่อส่งให้${activeTeller.shortName}ฟังค่ะ`}
+                      : activeTeller.discipline === "companion"
+                        ? "พื้นที่รับฟังไม่ตัดสิน (ไม่ใช่แพทย์) · หากต้องการความช่วยเหลือเร่งด่วนโทร 1323 ฟรี 24 ชม."
+                        : `ในสายให้กดปุ่มไมค์ค้างไว้ขณะพูด ปล่อยนิ้วเพื่อส่งให้${activeTeller.shortName}ฟังค่ะ`}
                   </p>
                 </section>
 
-                {/* Secondary Silent Entry (symmetric for Palmistry & Tarot) */}
+                {/* Secondary Silent Entry (Palmistry / Tarot / Companion) */}
                 <section className="border-t border-[#2E2245] pt-4">
                   <button
                     type="button"
-                    onClick={() =>
-                      setRoomMode(
-                        activeTeller.discipline === "palmistry" ? "palm" : "text"
-                      )
-                    }
-                    className="flex w-full items-center justify-between gap-3 rounded-2xl border border-[#2E2245] bg-[#140E20] px-4 py-3.5 text-left transition hover:border-[#D4AF6A]/60"
+                    disabled={activeTeller.discipline === "companion" && enteringLineCompanion}
+                    onClick={() => {
+                      if (activeTeller.discipline === "palmistry") {
+                        setRoomMode("palm");
+                      } else if (activeTeller.discipline === "companion") {
+                        void handleEnterLineCompanionChat();
+                      } else {
+                        setRoomMode("text");
+                      }
+                    }}
+                    className={`flex w-full items-center justify-between gap-3 rounded-2xl border bg-[#140E20] px-4 py-3.5 text-left transition disabled:opacity-60 ${
+                      activeTeller.discipline === "companion"
+                        ? "border-[#6EC29C]/40 hover:border-[#6EC29C]/80"
+                        : "border-[#2E2245] hover:border-[#D4AF6A]/60"
+                    }`}
                   >
                     <div className="flex min-w-0 items-start gap-3">
                       {activeTeller.discipline === "palmistry" ? (
                         <Hand className="mt-0.5 h-4 w-4 shrink-0 text-[#ECD29E]" />
+                      ) : activeTeller.discipline === "companion" ? (
+                        <HeartHandshake className="mt-0.5 h-4 w-4 shrink-0 text-[#6EC29C]" />
                       ) : (
                         <BookOpen className="mt-0.5 h-4 w-4 shrink-0 text-[#ECD29E]" />
                       )}
@@ -1335,12 +1664,18 @@ export function App() {
                         <div className="text-sm font-semibold text-[#F5F0FA]">
                           {activeTeller.discipline === "palmistry"
                             ? "ดูลายมือแบบไม่โทร"
-                            : "เปิดไพ่แบบพิมพ์ถาม"}
+                            : activeTeller.discipline === "companion"
+                              ? enteringLineCompanion
+                                ? "กำลังสลับไปห้องแชต LINE..."
+                                : "พิมพ์คุยกับอุ่นใจในแชต LINE (ไม่เสียรอบโทร)"
+                              : "เปิดไพ่แบบพิมพ์ถาม"}
                         </div>
                         <div className="mt-0.5 text-[11px] leading-snug text-[#B0A2C6]">
                           {activeTeller.discipline === "palmistry"
                             ? "สแกนฝ่ามือ & พิมพ์ถามคำออยต่อได้ 3 ครั้ง"
-                            : "เลือกไพ่ 1–10 ใบ อ่านคำทำนายละเอียดและถามต่อยอดได้"}
+                            : activeTeller.discipline === "companion"
+                              ? "พิมพ์เล่าได้ยาวๆ ในแชต LINE ไม่เสียรอบโทร · แยกชื่อและรูปอุ่นใจชัดเจน"
+                              : "เลือกไพ่ 1–10 ใบ อ่านคำทำนายละเอียดและถามต่อยอดได้"}
                         </div>
                       </div>
                     </div>
@@ -1366,6 +1701,17 @@ export function App() {
                               className="rounded-xl bg-[#D4AF6A] px-3 py-1.5 text-[11px] font-semibold text-[#0B0712] transition hover:bg-[#ECD29E]"
                             >
                               เปิดไพ่แบบพิมพ์ถามต่อ
+                            </button>
+                          ) : activeTeller.discipline === "companion" ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                room.clearDisconnectNotice();
+                                void handleEnterLineCompanionChat();
+                              }}
+                              className="rounded-xl bg-[#6EC29C] px-3 py-1.5 text-[11px] font-semibold text-[#0B0712] transition hover:opacity-95"
+                            >
+                              พิมพ์คุยกับอุ่นใจต่อในแชต LINE
                             </button>
                           ) : (
                             <button
@@ -1548,9 +1894,23 @@ export function App() {
                   {room.status === "connected" &&
                     room.aiThinking &&
                     !room.aiSpeaking && (
-                      <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-full border border-[#B8A3E3]/45 bg-[#1E1530] px-3 py-1 text-[11px] font-medium text-[#B8A3E3]">
-                        <span className="h-2 w-2 animate-pulse rounded-full bg-[#B8A3E3]" />
-                        {activeTeller.shortName}กำลังเรียบเรียงคำตอบ...
+                      <div
+                        className={`mt-1.5 inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-medium ${
+                          activeTeller.discipline === "companion"
+                            ? "border-[#6EC29C]/45 bg-[#10221C] text-[#9EE3C4]"
+                            : "border-[#B8A3E3]/45 bg-[#1E1530] text-[#B8A3E3]"
+                        }`}
+                      >
+                        <span
+                          className={`h-2 w-2 animate-pulse rounded-full ${
+                            activeTeller.discipline === "companion"
+                              ? "bg-[#6EC29C]"
+                              : "bg-[#B8A3E3]"
+                          }`}
+                        />
+                        {activeTeller.discipline === "companion"
+                          ? "อุ่นใจรับฟังแล้ว กำลังตอบกลับ..."
+                          : `${activeTeller.shortName}กำลังเรียบเรียงคำตอบ...`}
                       </div>
                     )}
                 </div>
@@ -1561,12 +1921,22 @@ export function App() {
                     onScroll={handleVoiceScroll}
                     className="h-full overflow-y-auto overscroll-y-contain py-3 text-left text-[15px] leading-relaxed"
                   >
-                    <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-[#ECD29E]">
+                    <div
+                      className={`mb-2 flex items-center gap-1.5 text-xs font-medium ${
+                        activeTeller.discipline === "companion"
+                          ? "text-[#6EC29C]"
+                          : "text-[#ECD29E]"
+                      }`}
+                    >
                       <MessageSquare className="h-3.5 w-3.5" />
                       <span>บทสนทนากับ{activeTeller.name}</span>
                     </div>
 
-                    {renderCallDialogue(`กดปุ่มไมค์ด้านล่างค้างไว้เพื่อพูดถาม${activeTeller.shortName}ได้เลยค่ะ`)}
+                    {renderCallDialogue(
+                      activeTeller.discipline === "companion"
+                        ? "กดปุ่มไมค์ด้านล่างค้างไว้เพื่อเล่าให้อุ่นใจฟังได้เลยค่ะ"
+                        : `กดปุ่มไมค์ด้านล่างค้างไว้เพื่อพูดถาม${activeTeller.shortName}ได้เลยค่ะ`
+                    )}
                   </div>
 
                   {userScrolledUp && room.transcripts.length > 0 && (
@@ -1594,7 +1964,7 @@ export function App() {
                   micLevel={room.micLevel}
                   aiSpeaking={room.aiSpeaking}
                   holdHint={room.holdHint}
-                  showCardButton
+                  showCardButton={activeTeller.discipline !== "companion"}
                   actionIcon={
                     activeTeller.discipline === "palmistry" || room.isPalmVoiceCall
                       ? "palm"
@@ -1686,7 +2056,7 @@ export function App() {
               }`}
             >
               <Moon className="h-4 w-4" />
-              <span>ดูดวง</span>
+              <span>หน้าหลัก</span>
             </button>
             <button
               type="button"
@@ -1747,10 +2117,15 @@ export function App() {
                     "กำลังบันทึกหน้าไพ่ที่คุณเลือก...",
                     `กำลังส่งหน้าไพ่ให้${activeTeller.name}ทำนาย...`
                   ]
-                : [
-                    "กำลังสรุปคำทำนายจากรอบสนทนา...",
-                    "กำลังสร้างการ์ดสรุปสวยๆ ให้คุณ..."
-                  ]
+                : activeTeller.discipline === "companion"
+                  ? [
+                      "กำลังจัดทำบันทึกกำลังใจจากอุ่นใจ...",
+                      "กำลังส่งบันทึกกำลังใจเข้าแชต LINE..."
+                    ]
+                  : [
+                      "กำลังสรุปคำทำนายจากรอบสนทนา...",
+                      "กำลังสร้างการ์ดสรุปสวยๆ ให้คุณ..."
+                    ]
         }
       />
       <ProfileOnboardingModal
@@ -1762,6 +2137,7 @@ export function App() {
             room.status === "idle" &&
             !textSessionActive &&
             !palmSessionActive &&
+            !companionSessionActive &&
             (!meStatus.user?.nickname?.trim() || !meStatus.user?.birth_date?.trim())
         )}
         idToken={liffEnv.idToken ?? ""}

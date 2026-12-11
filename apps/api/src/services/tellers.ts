@@ -69,6 +69,28 @@ const DEFAULT_TELLER_ITEMS: FortuneTellerRegistryItem[] = [
         tools: ["trigger_card_draw"]
       }
     }
+  },
+  {
+    id: "ounjai",
+    name: "อุ่นใจ (Ounjai)",
+    discipline: "companion",
+    voiceId: "Vindemiatrix",
+    avatarUrl: "/images/ounjai.jpg",
+    isActive: true,
+    metadata: {
+      short_name: "อุ่นใจ",
+      badge: "มุมพักใจ · รับฟังไม่ตัดสิน",
+      cadence_badge: "คุยได้ทุกวัน · 24 ชม.",
+      best_for: "ระบายความอึดอัด เครียด เหนื่อยใจ หาคนรับฟังโดยไม่ดูดวง",
+      recommended_cadence: "พื้นที่ปลอดภัยคุยได้ทุกเมื่อที่รู้สึกหนักใจ (ไม่ใช้ดูดวง)",
+      description:
+        "เพื่อนรับฟังด้วยหัวใจที่ไม่ตัดสิน แยกจากห้องดูดวง ใช้คุยระบายหรือขอคำปรึกษาเบื้องต้นได้ทั้งพิมพ์และโทรสด",
+      capabilities: {
+        voice: true,
+        silent: true,
+        tools: []
+      }
+    }
   }
 ];
 
@@ -104,6 +126,7 @@ function deriveShortName(item: FortuneTellerRegistryItem): string {
   }
   if (item.id === "pan") return "คำออย";
   if (item.id === "seer") return "เซีย";
+  if (item.id === "ounjai") return "อุ่นใจ";
   const stripped = item.name.replace(/\s*\([^)]*\)\s*/g, "").trim();
   return stripped || item.name;
 }
@@ -222,7 +245,9 @@ export async function resolveTellerDisplay(
     const fallbackId =
       cleanId === "seer" || (!cleanId && cleanReadingType === "tarot")
         ? "seer"
-        : "pan";
+        : cleanId === "ounjai" || (!cleanId && cleanReadingType === "companion")
+          ? "ounjai"
+          : "pan";
     matched =
       tellers.find((t) => t.id === fallbackId) ??
       DEFAULT_TELLER_BY_ID.get(fallbackId) ??

@@ -1,8 +1,10 @@
 import crypto from "node:crypto";
 import { env } from "../env.js";
+import { THAI_CRISIS_RESOURCES } from "./crisis-safety.js";
 import type {
   BangkokDateInfo,
   DailyHoroscopePayload,
+  PersonalizedDailyCaution,
   ThaiLuckyShirtColors
 } from "./daily-horoscope.js";
 
@@ -15,9 +17,15 @@ export interface LineQuickReply {
   items: LineQuickReplyItem[];
 }
 
+export interface LineSender {
+  name?: string;
+  iconUrl?: string;
+}
+
 export interface LineTextMessage {
   type: "text";
   text: string;
+  sender?: LineSender;
   quickReply?: LineQuickReply;
 }
 
@@ -25,6 +33,7 @@ export interface LineFlexMessage {
   type: "flex";
   altText: string;
   contents: Record<string, unknown>;
+  sender?: LineSender;
   quickReply?: LineQuickReply;
 }
 
@@ -38,7 +47,15 @@ export function buildDefaultQuickReply(liffUrl?: string): LineQuickReply {
       type: "action",
       action: {
         type: "message",
-        label: "ดวง & สีเสื้อวันนี้",
+        label: "มุมพักใจ · คุยระบาย",
+        text: "อยากคุยระบาย"
+      }
+    },
+    {
+      type: "action",
+      action: {
+        type: "message",
+        label: "ดวงประจำวัน",
         text: "ดวงวันนี้"
       }
     },
@@ -139,9 +156,142 @@ export async function replyLineMessages(
 
 const DEFAULT_KHAMOI_PORTRAIT_PATH = "/images/mordoo_khamoi.jpg";
 const DEFAULT_SEER_PORTRAIT_PATH = "/images/seer.jpg";
+const DEFAULT_OUNJAI_PORTRAIT_PATH = "/images/ounjai.jpg";
+const DEFAULT_MOOTIVERSE_LOGO_PATH = "/images/mootiverse-logo.jpg";
 const DEFAULT_MOOTIVERSE_MARK_PATH = "/images/mootiverse-mark.png?v=2";
 
 const FALLBACK_PUBLIC_APP_URL = "https://mutelive.truebalance-audit.com";
+
+export function buildOunjaiLineSender(assetBaseUrl?: string): LineSender {
+  const base = resolveAssetBaseUrl(assetBaseUrl) || FALLBACK_PUBLIC_APP_URL;
+  return {
+    name: "อุ่นใจ · มุมพักใจ",
+    iconUrl: `${base}${DEFAULT_OUNJAI_PORTRAIT_PATH}`
+  };
+}
+
+export function buildMootiverseLineSender(assetBaseUrl?: string): LineSender {
+  const base = resolveAssetBaseUrl(assetBaseUrl) || FALLBACK_PUBLIC_APP_URL;
+  return {
+    name: "Mootiverse · ดูดวง",
+    iconUrl: `${base}${DEFAULT_MOOTIVERSE_LOGO_PATH}`
+  };
+}
+
+export async function startLineLoadingAnimation(
+  chatId: string,
+  loadingSeconds = 10
+): Promise<void> {
+  const accessToken = env.LINE_CHANNEL_ACCESS_TOKEN.trim();
+  const cleanChatId = chatId.trim();
+  if (!accessToken || !cleanChatId) return;
+
+  try {
+    await fetch("https://api.line.me/v2/bot/chat/loading/start", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        chatId: cleanChatId,
+        loadingSeconds: Math.max(5, Math.min(60, Math.round(loadingSeconds)))
+      }),
+      signal: AbortSignal.timeout(2_500)
+    });
+  } catch {
+    // Best-effort typing indicator; never block webhook replies
+  }
+}
+
+export function buildCompanionQuickReply(
+  liffUrl?: string,
+  inProgress = false
+): LineQuickReply {
+  const cleanLiff = (liffUrl ?? env.PUBLIC_LIFF_URL).trim();
+  const sep = cleanLiff.includes("?") ? "&" : "?";
+
+  if (inProgress) {
+    const items: LineQuickReplyItem[] = [
+      {
+        type: "action",
+        action: {
+          type: "message",
+          label: "จบคุย·กลับดูดวง",
+          text: "จบการคุยกับอุ่นใจ"
+        }
+      }
+    ];
+    if (cleanLiff) {
+      items.push({
+        type: "action",
+        action: {
+          type: "uri",
+          label: "โทรคุยสดกับอุ่นใจ",
+          uri: `${cleanLiff}${sep}teller=ounjai`
+        }
+      });
+    }
+    items.push({
+      type: "action",
+      action: {
+        type: "uri",
+        label: "สายด่วน 1323",
+        uri: THAI_CRISIS_RESOURCES.hotline1323.telUri
+      }
+    });
+    return { items };
+  }
+
+  const items: LineQuickReplyItem[] = [
+    {
+      type: "action",
+      action: {
+        type: "message",
+        label: "กลับโหมดดูดวง",
+        text: "กลับโหมดดูดวง"
+      }
+    },
+    {
+      type: "action",
+      action: {
+        type: "message",
+        label: "เหนื่อยกับงานมาก",
+        text: "ช่วงนี้เหนื่อยกับงานมาก"
+      }
+    },
+    {
+      type: "action",
+      action: {
+        type: "message",
+        label: "นอนไม่หลับ คิดวน",
+        text: "นอนไม่หลับ คิดวนไปหมดเลย"
+      }
+    }
+  ];
+
+  if (cleanLiff) {
+    items.push({
+      type: "action",
+      action: {
+        type: "uri",
+        label: "โทรคุยสดกับอุ่นใจ",
+        uri: `${cleanLiff}${sep}teller=ounjai`
+      }
+    });
+  }
+
+  items.push({
+    type: "action",
+    action: {
+      type: "uri",
+      label: "สายด่วน 1323",
+      uri: THAI_CRISIS_RESOURCES.hotline1323.telUri
+    }
+  });
+
+  return { items };
+}
 
 function resolveAssetBaseUrl(override?: string): string {
   const candidate = (override ?? env.PUBLIC_APP_URL ?? "").trim().replace(/\/+$/, "");
@@ -486,14 +636,23 @@ export function buildPalmInviteFlexMessage(
 export function buildBetaLockedMessage(): LineTextMessage {
   return {
     type: "text",
-    text: "สวัสดีค่ะ ยินดีต้อนรับสู่ Mootiverse (มูติเวิร์ส) นะคะ ตอนนี้ห้องดูดวงส่วนตัวเปิดรับเฉพาะสมาชิกที่ได้รับเชิญอยู่ค่ะ หากต้องการเปิดสิทธิ์สามารถแจ้งทีมงานได้เลยนะคะ"
+    text: "สวัสดีค่ะ ยินดีต้อนรับสู่ Mootiverse (มูติเวิร์ส) นะคะ ตอนนี้ห้องดูดวงและมุมพักใจเปิดรับเฉพาะสมาชิกที่ได้รับเชิญอยู่ค่ะ หากต้องการเปิดสิทธิ์สามารถแจ้งทีมงานได้เลยนะคะ"
   };
 }
 
-export function buildDailyQuotaMessage(limit: number): LineTextMessage {
+export function buildDailyQuotaMessage(
+  limit: number,
+  isCompanion = false
+): LineTextMessage {
+  if (isCompanion) {
+    return {
+      type: "text",
+      text: `วันนี้เราคุยกันในมุมพักใจครบโควตา ${limit} ข้อความแล้วนะคะ อุ่นใจขอให้คุณได้พักหายใจ พักผ่อนให้สบายใจก่อน แล้วพรุ่งนี้ค่อยกลับมาคุยกันต่อนะคะ หากรู้สึกไม่ไหวหรืออยากคุยกับผู้เชี่ยวชาญด่วน โทรสายด่วนสุขภาพจิต 1323 ได้ฟรี 24 ชม. ค่ะ`
+    };
+  }
   return {
     type: "text",
-    text: `วันนี้คุณใช้งานแชทผู้ช่วย Mootiverse (มูติเวิร์ส) ครบโควตา ${limit} ข้อความแล้วนะคะ พักผ่อนก่อน แล้วพรุ่งนี้ค่อยกลับมาคุยกันใหม่นะ`
+    text: `วันนี้คุณใช้โควตาแชตใน Mootiverse (มูติเวิร์ส) ครบ ${limit} ข้อความแล้วนะคะ พักผ่อนก่อน แล้วพรุ่งนี้ค่อยกลับมาคุยกันใหม่นะ`
   };
 }
 
@@ -1136,28 +1295,45 @@ function buildImmediateSessionFeedbackBox(
   hasPalmLines = true
 ): Record<string, unknown> {
   const isPalm = readingType === "palmistry";
-  const caption = isPalm
-    ? hasPalmLines
-      ? "ผลการวิเคราะห์ลายมือรอบนี้เป็นอย่างไรบ้างคะ?"
-      : "การพูดคุยกับหมอดูคำออยรอบนี้เป็นอย่างไรบ้างคะ?"
-    : "ผลการดูดวงรอบนี้เป็นอย่างไรบ้างคะ?";
+  const isCompanion = readingType === "companion";
+  const caption = isCompanion
+    ? "การคุยกับอุ่นใจรอบนี้ช่วยให้ใจเบาขึ้นบ้างไหมคะ?"
+    : isPalm
+      ? hasPalmLines
+        ? "ผลการวิเคราะห์ลายมือรอบนี้เป็นอย่างไรบ้างคะ?"
+        : "การพูดคุยกับหมอดูคำออยรอบนี้เป็นอย่างไรบ้างคะ?"
+      : "ผลการดูดวงรอบนี้เป็นอย่างไรบ้างคะ?";
   return buildSessionFeedbackFlexBox({
     caption,
     actionName: "session_fb",
     sessionId,
-    options: [
-      {
-        label: "ตรงมากๆ",
-        displayText: isPalm
-          ? hasPalmLines
-            ? "วิเคราะห์ลายมือตรงมากๆ ค่ะ"
-            : "คุยกับคำออยรอบนี้ดีมากๆ ค่ะ"
-          : "เปิดไพ่ตรงมากๆ ค่ะ",
-        value: "positive"
-      },
-      { label: "พอใช้ได้", displayText: "พอใช้ได้ค่ะ", value: "neutral" },
-      { label: "ยังไม่ตรง", displayText: "ยังไม่ค่อยตรงค่ะ", value: "negative" }
-    ]
+    options: isCompanion
+      ? [
+          {
+            label: "สบายใจขึ้นมาก",
+            displayText: "คุยกับอุ่นใจแล้วสบายใจขึ้นมากค่ะ",
+            value: "positive"
+          },
+          { label: "พอใช้ได้", displayText: "พอใช้ได้ค่ะ", value: "neutral" },
+          {
+            label: "ยังไม่ค่อยช่วย",
+            displayText: "ยังไม่ค่อยช่วยเท่าไรค่ะ",
+            value: "negative"
+          }
+        ]
+      : [
+          {
+            label: "ตรงมากๆ",
+            displayText: isPalm
+              ? hasPalmLines
+                ? "วิเคราะห์ลายมือตรงมากๆ ค่ะ"
+                : "คุยกับคำออยรอบนี้ดีมากๆ ค่ะ"
+              : "เปิดไพ่ตรงมากๆ ค่ะ",
+            value: "positive"
+          },
+          { label: "พอใช้ได้", displayText: "พอใช้ได้ค่ะ", value: "neutral" },
+          { label: "ยังไม่ตรง", displayText: "ยังไม่ค่อยตรงค่ะ", value: "negative" }
+        ]
   });
 }
 
@@ -1185,11 +1361,21 @@ export function buildSessionSummaryFlexMessage(
 ): LineFlexMessage {
   const readingType = input.readingType ?? "tarot";
   const isPalmistry = readingType === "palmistry";
+  const isCompanion = readingType === "companion";
   const tellerName =
-    (input.tellerName ?? "").trim() || (isPalmistry ? "หมอดูคำออย" : "เซีย (Seer)");
+    (input.tellerName ?? "").trim() ||
+    (isCompanion
+      ? "อุ่นใจ (Ounjai)"
+      : isPalmistry
+        ? "หมอดูคำออย"
+        : "เซีย (Seer)");
   const tellerAvatarPath =
     input.tellerAvatarPath ??
-    (isPalmistry ? DEFAULT_KHAMOI_PORTRAIT_PATH : DEFAULT_SEER_PORTRAIT_PATH);
+    (isCompanion
+      ? DEFAULT_OUNJAI_PORTRAIT_PATH
+      : isPalmistry
+        ? DEFAULT_KHAMOI_PORTRAIT_PATH
+        : DEFAULT_SEER_PORTRAIT_PATH);
   const allCards = input.cards ?? [];
   const palmLines = (input.palmLines ?? []).filter(
     (l) => l.nameTh.trim().length > 0 && l.traitSummary.trim().length > 0
@@ -1197,21 +1383,25 @@ export function buildSessionSummaryFlexMessage(
   const hasPalmLines = palmLines.length > 0;
   const rawSummary =
     input.summary.trim() ||
-    (isPalmistry
-      ? hasPalmLines
-        ? `บันทึกผลการวิเคราะห์ลายมือกับ${tellerName}เรียบร้อยแล้วนะคะ`
-        : `บันทึกบทสนทนาจากการคุยกับ${tellerName}เรียบร้อยแล้วนะคะ`
-      : `บันทึกผลคำทำนายจากการคุยกับ${tellerName}เรียบร้อยแล้วนะคะ`);
+    (isCompanion
+      ? "บันทึกกำลังใจจากการคุยกับอุ่นใจเรียบร้อยแล้วนะคะ พักใจเมื่อไรแวะมาคุยได้เสมอค่ะ"
+      : isPalmistry
+        ? hasPalmLines
+          ? `บันทึกผลการวิเคราะห์ลายมือกับ${tellerName}เรียบร้อยแล้วนะคะ`
+          : `บันทึกบทสนทนาจากการคุยกับ${tellerName}เรียบร้อยแล้วนะคะ`
+        : `บันทึกผลคำทำนายจากการคุยกับ${tellerName}เรียบร้อยแล้วนะคะ`);
   const cleanSummary = truncateSmartText(stripLeadingThaiGreeting(rawSummary), 380);
-  const cleanCaution = (input.caution ?? "").trim();
+  const cleanCaution = isCompanion ? "" : (input.caution ?? "").trim();
   const cleanAdvice = (input.advice ?? "").trim();
   const cleanHeadline =
     (input.headline ?? "").trim() ||
-    (isPalmistry
-      ? hasPalmLines
-        ? `สรุปผลสแกนลายมือจาก${tellerName}`
-        : `สรุปการสนทนากับ${tellerName}`
-      : `สรุปคำทำนายจาก${tellerName}`);
+    (isCompanion
+      ? "บันทึกกำลังใจจากอุ่นใจ"
+      : isPalmistry
+        ? hasPalmLines
+          ? `สรุปผลสแกนลายมือจาก${tellerName}`
+          : `สรุปการสนทนากับ${tellerName}`
+        : `สรุปคำทำนายจาก${tellerName}`);
   const cleanSpreadName = (input.spreadName ?? "").trim();
   const cleanSessionId = (input.sessionId ?? "").trim();
   const assetBaseUrl = resolveAssetBaseUrl(input.assetBaseUrl);
@@ -1258,7 +1448,7 @@ export function buildSessionSummaryFlexMessage(
       type: "separator",
       color: "#2E2245"
     });
-  } else if (!isPalmistry && allCards.length > 0) {
+  } else if (!isPalmistry && !isCompanion && allCards.length > 0) {
     bodyContents.push(buildCardsShowcase(allCards, assetBaseUrl));
     bodyContents.push({
       type: "separator",
@@ -1274,14 +1464,16 @@ export function buildSessionSummaryFlexMessage(
       contents: [
         {
           type: "text",
-          text: isPalmistry
-            ? hasPalmLines
-              ? "ภาพรวมลายมือ"
-              : "สรุปการสนทนา"
-            : "ภาพรวมคำทำนาย",
+          text: isCompanion
+            ? "สิ่งที่ได้คลี่คลายวันนี้"
+            : isPalmistry
+              ? hasPalmLines
+                ? "ภาพรวมลายมือ"
+                : "สรุปการสนทนา"
+              : "ภาพรวมคำทำนาย",
           size: "xs",
           weight: "bold",
-          color: "#D4AF6A"
+          color: isCompanion ? "#6EC29C" : "#D4AF6A"
         },
         {
           type: "text",
@@ -1338,10 +1530,10 @@ export function buildSessionSummaryFlexMessage(
       contents: [
         {
           type: "text",
-          text: `คำแนะนำจาก${tellerName}`,
+          text: isCompanion ? "กำลังใจจากอุ่นใจ" : `คำแนะนำจาก${tellerName}`,
           size: "xxs",
           weight: "bold",
-          color: "#ECD29E"
+          color: isCompanion ? "#6EC29C" : "#ECD29E"
         },
         {
           type: "text",
@@ -1363,11 +1555,13 @@ export function buildSessionSummaryFlexMessage(
 
   bodyContents.push({
     type: "text",
-    text: isPalmistry
-      ? hasPalmLines
-        ? "เส้นลายมือสามารถเปลี่ยนแปลงตามการกระทำและช่วงวัย แนะนำกลับมาสแกนทบทวนเมื่อมีการเปลี่ยนแปลงสำคัญในชีวิตนะคะ"
-        : "หากพร้อมสแกนฝ่ามือเพื่อดูลายมือ 6 เส้นสำคัญ สามารถกดเข้าห้องสแกนดูลายมือด้านล่างได้ตลอดนะคะ"
-      : "ตามหลักทาโร่ แนะนำเว้นช่วง 5–7 วัน หรือรอให้เรื่องนี้มีความคืบหน้าก่อนค่อยเปิดไพ่ถามเรื่องเดิมซ้ำ เพื่อให้หน้าไพ่ชัดเจนไม่สับสนค่ะ",
+    text: isCompanion
+      ? "เพื่อนรับฟัง AI เบื้องต้น ไม่ใช่แพทย์หรือนักจิตวิทยา · หากต้องการความช่วยเหลือเร่งด่วน โทรสายด่วนสุขภาพจิต 1323 (ฟรี 24 ชม.)"
+      : isPalmistry
+        ? hasPalmLines
+          ? "เส้นลายมือสามารถเปลี่ยนแปลงตามการกระทำและช่วงวัย แนะนำกลับมาสแกนทบทวนเมื่อมีการเปลี่ยนแปลงสำคัญในชีวิตนะคะ"
+          : "หากพร้อมสแกนฝ่ามือเพื่อดูลายมือ 6 เส้นสำคัญ สามารถกดเข้าห้องสแกนดูลายมือด้านล่างได้ตลอดนะคะ"
+        : "ตามหลักทาโร่ แนะนำเว้นช่วง 5–7 วัน หรือรอให้เรื่องนี้มีความคืบหน้าก่อนค่อยเปิดไพ่ถามเรื่องเดิมซ้ำ เพื่อให้หน้าไพ่ชัดเจนไม่สับสนค่ะ",
     size: "xxs",
     color: "#B0A2C6",
     wrap: true
@@ -1384,7 +1578,7 @@ export function buildSessionSummaryFlexMessage(
     type: "bubble",
     size: "mega",
     styles: {
-      header: { backgroundColor: "#0B0712" },
+      header: { backgroundColor: isCompanion ? "#0E221D" : "#0B0712" },
       body: { backgroundColor: "#140E20" },
       footer: { backgroundColor: "#0B0712" }
     },
@@ -1426,7 +1620,78 @@ export function buildSessionSummaryFlexMessage(
     }
   };
 
-  if (baseUrl) {
+  if (isCompanion) {
+    const companionFooterContents: Record<string, unknown>[] = [
+      {
+        type: "button",
+        style: "primary",
+        color: "#6EC29C",
+        height: "sm",
+        action: {
+          type: "message",
+          label: "คุยต่อกับอุ่นใจ",
+          text: "เปิดมุมพักใจ"
+        }
+      }
+    ];
+    if (baseUrl) {
+      companionFooterContents.push({
+        type: "box",
+        layout: "vertical",
+        backgroundColor: "#140E20",
+        borderColor: "#6EC29C",
+        borderWidth: "1px",
+        cornerRadius: "8px",
+        paddingAll: "10px",
+        action: {
+          type: "uri",
+          label: "โทรคุยกับอุ่นใจ",
+          uri: `${baseUrl}${separator}teller=ounjai`
+        },
+        contents: [
+          {
+            type: "text",
+            text: "โทรคุยกับอุ่นใจอีกครั้ง",
+            size: "xs",
+            weight: "bold",
+            color: "#6EC29C",
+            align: "center"
+          }
+        ]
+      });
+    }
+    companionFooterContents.push({
+      type: "box",
+      layout: "vertical",
+      backgroundColor: "#140E20",
+      borderColor: "#2E2245",
+      borderWidth: "1px",
+      cornerRadius: "8px",
+      paddingAll: "9px",
+      action: {
+        type: "uri",
+        label: "โทร 1323",
+        uri: THAI_CRISIS_RESOURCES.hotline1323.telUri
+      },
+      contents: [
+        {
+          type: "text",
+          text: "สายด่วนสุขภาพจิต 1323 (โทรฟรี 24 ชม.)",
+          size: "xxs",
+          weight: "bold",
+          color: "#B8A3E3",
+          align: "center"
+        }
+      ]
+    });
+    contents.footer = {
+      type: "box",
+      layout: "vertical",
+      paddingAll: "14px",
+      spacing: "sm",
+      contents: companionFooterContents
+    };
+  } else if (baseUrl) {
     const repeatUrl = isPalmistry ? `${baseUrl}${separator}teller=pan&mode=palm` : baseUrl;
     const repeatLabel = isPalmistry
       ? hasPalmLines
@@ -1480,7 +1745,13 @@ export function buildSessionSummaryFlexMessage(
 
   return {
     type: "flex",
-    altText: `สรุป${isPalmistry ? (hasPalmLines ? "ผลสแกนลายมือ" : "การสนทนา") : "คำทำนาย"}จาก${tellerName}: ${cleanHeadline} — ${cleanSummary}`.slice(0, 380),
+    altText: (isCompanion
+      ? `บันทึกกำลังใจจากอุ่นใจ: ${cleanHeadline} — ${cleanSummary}`
+      : `สรุป${isPalmistry ? (hasPalmLines ? "ผลสแกนลายมือ" : "การสนทนา") : "คำทำนาย"}จาก${tellerName}: ${cleanHeadline} — ${cleanSummary}`
+    ).slice(0, 380),
+    sender: isCompanion
+      ? buildOunjaiLineSender(input.assetBaseUrl)
+      : buildMootiverseLineSender(input.assetBaseUrl),
     contents
   };
 }
@@ -1539,87 +1810,46 @@ function buildMootiverseFlexHeader(
   };
 }
 
-function buildColorSwatchRow(
-  dotColor: string,
-  label: string,
-  value: string,
-  valueColor = "#F5F0FA"
-): Record<string, unknown> {
-  return {
-    type: "box",
-    layout: "horizontal",
-    alignItems: "center",
-    spacing: "sm",
-    contents: [
-      {
-        type: "box",
-        layout: "vertical",
-        flex: 0,
-        width: "10px",
-        height: "10px",
-        cornerRadius: "99px",
-        backgroundColor: dotColor,
-        contents: []
-      },
-      {
-        type: "box",
-        layout: "vertical",
-        flex: 0,
-        width: "76px",
-        contents: [
-          {
-            type: "text",
-            text: label,
-            size: "xxs",
-            weight: "bold",
-            color: "#B0A2C6"
-          }
-        ]
-      },
-      {
-        type: "text",
-        text: value,
-        flex: 1,
-        size: "xs",
-        weight: "bold",
-        color: valueColor,
-        wrap: true
-      }
-    ]
-  };
-}
-
-function buildLuckyColorsBox(
-  luckyColors: ThaiLuckyShirtColors,
-  title = "สีเสื้อมงคลประจำวัน",
-  isPersonalized?: boolean
+function buildPersonalizedCautionBox(
+  caution: PersonalizedDailyCaution
 ): Record<string, unknown> {
   const contents: Record<string, unknown>[] = [
     {
       type: "text",
-      text: title,
+      text: caution.title,
       size: "xs",
       weight: "bold",
-      color: "#ECD29E",
+      color: "#FBBF24",
       wrap: true
     },
-    buildColorSwatchRow(luckyColors.workHex, "การงาน", luckyColors.work),
-    buildColorSwatchRow(luckyColors.moneyHex, "การเงิน", luckyColors.money),
-    buildColorSwatchRow(luckyColors.loveHex, "เมตตา/รัก", luckyColors.love),
-    buildColorSwatchRow(
-      luckyColors.avoidHex,
-      "ควรเลี่ยง",
-      luckyColors.avoid,
-      "#E07A85"
-    )
+    {
+      type: "text",
+      text: caution.caution,
+      size: "xs",
+      color: "#FEF3C7",
+      wrap: true,
+      lineSpacing: "5px"
+    },
+    {
+      type: "separator",
+      color: "#5B3B12"
+    },
+    {
+      type: "text",
+      text: `แนวทางรับมือ: ${caution.actionTip}`,
+      size: "xxs",
+      color: "#ECD29E",
+      wrap: true,
+      lineSpacing: "4px"
+    }
   ];
 
-  if (isPersonalized === false) {
+  if (caution.sourceTags.length > 0) {
     contents.push({
       type: "text",
-      text: "เพิ่มวันเกิดในสมุดบันทึกดวง เพื่อรับสีเสื้อมงคลเฉพาะวันเกิดคุณค่ะ",
+      text: `วิเคราะห์จาก: ${caution.sourceTags.join(" · ")}`,
       size: "xxs",
-      color: "#B8A3E3",
+      color: "#B0A2C6",
       wrap: true
     });
   }
@@ -1627,64 +1857,92 @@ function buildLuckyColorsBox(
   return {
     type: "box",
     layout: "vertical",
-    backgroundColor: "#1E1530",
-    borderColor: "#2E2245",
+    backgroundColor: "#241709",
+    borderColor: "#D97706",
     borderWidth: "1px",
-    cornerRadius: "12px",
-    paddingAll: "12px",
+    cornerRadius: "14px",
+    paddingAll: "14px",
     spacing: "sm",
     contents
   };
 }
 
-function buildMorningToggleFooterBox(dailyHoroscopeEnabled: boolean): Record<string, unknown> {
+function buildMorningToggleFooterBox(
+  dailyHoroscopeEnabled: boolean,
+  isFinalBeforePause?: boolean
+): Record<string, unknown>[] {
   if (dailyHoroscopeEnabled) {
-    return {
+    const boxes: Record<string, unknown>[] = [];
+    if (isFinalBeforePause) {
+      boxes.push({
+        type: "box",
+        layout: "vertical",
+        backgroundColor: "#1A112A",
+        borderColor: "#433263",
+        borderWidth: "1px",
+        cornerRadius: "8px",
+        paddingAll: "10px",
+        contents: [
+          {
+            type: "text",
+            text: "หากวันนี้ยังไม่ได้เปิดไพ่ ระบบจะพักส่งตอนเช้าให้อัตโนมัติตั้งแต่พรุ่งนี้เพื่อไม่รบกวนนะคะ อยากดูเมื่อไรแตะเมนู \"ดวงประจำวัน\" หรือพิมพ์ \"ดวงวันนี้\" (หรือพิมพ์ \"เปิดดวงเช้า\" เพื่อรับทุกเช้าอีกครั้ง) ได้เสมอค่ะ",
+            size: "xxs",
+            color: "#D9CFE8",
+            wrap: true,
+            lineSpacing: "4px"
+          }
+        ]
+      });
+    }
+    boxes.push({
       type: "box",
       layout: "vertical",
       paddingTop: "6px",
       paddingBottom: "2px",
       action: {
         type: "message",
-        label: "ปิดรับดวงอัตโนมัติตอนเช้า",
+        label: "พักรับดวงเช้า",
         text: "ปิดดวงเช้า"
       },
       contents: [
         {
           type: "text",
-          text: "ปิดรับดวงอัตโนมัติตอนเช้า",
+          text: "พักรับดวงเช้า",
           size: "xxs",
           color: "#8E80A8",
           align: "center"
         }
       ]
-    };
+    });
+    return boxes;
   }
 
-  return {
-    type: "box",
-    layout: "vertical",
-    backgroundColor: "#140E20",
-    borderColor: "#433263",
-    borderWidth: "1px",
-    cornerRadius: "8px",
-    paddingAll: "10px",
-    action: {
-      type: "message",
-      label: "รับดวง+สีเสื้อทุกเช้า 07:30",
-      text: "รับดวงเช้า"
-    },
-    contents: [
-      {
-        type: "text",
-        text: "รับดวง+สีเสื้อทุกเช้า 07:30",
-        size: "xs",
-        weight: "bold",
-        color: "#ECD29E",
-        align: "center"
-      }
-    ]
-  };
+  return [
+    {
+      type: "box",
+      layout: "vertical",
+      backgroundColor: "#140E20",
+      borderColor: "#433263",
+      borderWidth: "1px",
+      cornerRadius: "8px",
+      paddingAll: "10px",
+      action: {
+        type: "message",
+        label: "เปิดรับดวง & คำเตือนทุกเช้า 07:30",
+        text: "เปิดดวงเช้า"
+      },
+      contents: [
+        {
+          type: "text",
+          text: "เปิดรับดวง & คำเตือนทุกเช้า 07:30",
+          size: "xs",
+          weight: "bold",
+          color: "#ECD29E",
+          align: "center"
+        }
+      ]
+    }
+  ];
 }
 
 function formatDailySubtitle(
@@ -1702,19 +1960,21 @@ function formatDailySubtitle(
 
 export interface DailyHoroscopePickFlexInput {
   dateInfo: BangkokDateInfo;
-  luckyColors: ThaiLuckyShirtColors;
+  personalCaution: PersonalizedDailyCaution;
+  luckyColors?: ThaiLuckyShirtColors;
   luckyColorsTitle?: string;
   isPersonalizedColors?: boolean;
   nickname?: string | null;
   zodiacTh?: string | null;
   dailyHoroscopeEnabled: boolean;
+  isFinalBeforePause?: boolean;
   assetBaseUrl?: string;
 }
 
 export function buildDailyHoroscopePickFlexMessage(
   input: DailyHoroscopePickFlexInput
 ): LineFlexMessage {
-  const { dateInfo, luckyColors } = input;
+  const { dateInfo, personalCaution } = input;
   const assetBaseUrl = resolveAssetBaseUrl(input.assetBaseUrl);
 
   const slotBoxes: Record<string, unknown>[] = ([1, 2, 3] as const).map((slot) => {
@@ -1767,7 +2027,7 @@ export function buildDailyHoroscopePickFlexMessage(
 
   return {
     type: "flex",
-    altText: `สีเสื้อมงคล ${dateInfo.formattedDateTh}: การงาน ${luckyColors.work} · แตะเลือกไพ่ประจำวัน 1 ใบ`.slice(
+    altText: `${personalCaution.title}: ${personalCaution.caution} · แตะเลือกไพ่ประจำวัน 1 ใบ`.slice(
       0,
       380
     ),
@@ -1780,7 +2040,7 @@ export function buildDailyHoroscopePickFlexMessage(
         footer: { backgroundColor: "#0B0712" }
       },
       header: buildMootiverseFlexHeader(
-        "ดวงและสีเสื้อมงคลวันนี้",
+        "ดวงประจำวัน & ข้อควรระวัง",
         formatDailySubtitle(dateInfo.formattedDateTh, input.nickname, input.zodiacTh),
         assetBaseUrl
       ),
@@ -1823,11 +2083,7 @@ export function buildDailyHoroscopePickFlexMessage(
               }
             ]
           },
-          buildLuckyColorsBox(
-            luckyColors,
-            input.luckyColorsTitle,
-            input.isPersonalizedColors
-          )
+          buildPersonalizedCautionBox(personalCaution)
         ]
       },
       footer: {
@@ -1835,7 +2091,10 @@ export function buildDailyHoroscopePickFlexMessage(
         layout: "vertical",
         paddingAll: "14px",
         spacing: "sm",
-        contents: [buildMorningToggleFooterBox(input.dailyHoroscopeEnabled)]
+        contents: buildMorningToggleFooterBox(
+          input.dailyHoroscopeEnabled,
+          input.isFinalBeforePause
+        )
       }
     }
   };
@@ -2146,14 +2405,16 @@ export function buildDailyHoroscopeFlexMessage(
     );
   }
 
-  footerContents.push(buildMorningToggleFooterBox(input.dailyHoroscopeEnabled));
+  footerContents.push(...buildMorningToggleFooterBox(input.dailyHoroscopeEnabled));
+
+  const cautionSummary = horoscope.dailyCaution?.trim();
+  const altTextRaw = cautionSummary
+    ? `ดวงประจำวัน ${horoscope.formattedDateTh}: ไพ่ ${cardName} | ระวัง: ${cautionSummary}`
+    : `ดวงประจำวัน ${horoscope.formattedDateTh}: ไพ่ ${cardName}`;
 
   return {
     type: "flex",
-    altText: `ดวงและสีเสื้อมงคล ${horoscope.formattedDateTh}: การงาน ${horoscope.luckyColors.work} | ไพ่ ${cardName}`.slice(
-      0,
-      380
-    ),
+    altText: altTextRaw.slice(0, 380),
     contents: {
       type: "bubble",
       size: "mega",
@@ -2163,7 +2424,7 @@ export function buildDailyHoroscopeFlexMessage(
         footer: { backgroundColor: "#0B0712" }
       },
       header: buildMootiverseFlexHeader(
-        "ดวงและสีเสื้อมงคลวันนี้",
+        "ดวงประจำวัน & ข้อควรระวัง",
         formatDailySubtitle(horoscope.formattedDateTh, input.nickname, input.zodiacTh),
         assetBaseUrl
       ),
@@ -2184,11 +2445,6 @@ export function buildDailyHoroscopeFlexMessage(
             spacing: "md",
             contents: tarotCardBoxContents
           },
-          buildLuckyColorsBox(
-            horoscope.luckyColors,
-            horoscope.luckyColorsTitle,
-            horoscope.isPersonalizedColors
-          ),
           {
             type: "text",
             text: palmGuidanceText,
@@ -2425,7 +2681,7 @@ export interface UpcomingEventNudgeFlexInput {
   nickname?: string | null;
   eventTitle: string;
   eventDateTh: string;
-  luckyColors?: string[];
+  cautionNote?: string | null;
   liffUrl: string;
   assetBaseUrl?: string;
 }
@@ -2484,22 +2740,31 @@ export function buildUpcomingEventNudgeFlexMessage(
     }
   ];
 
-  if (isPre && Array.isArray(input.luckyColors) && input.luckyColors.length > 0) {
+  if (isPre && input.cautionNote?.trim()) {
     bodyContents.push({
       type: "box",
       layout: "vertical",
-      backgroundColor: "#0B0712",
-      borderColor: "#3D2D59",
+      backgroundColor: "#241709",
+      borderColor: "#D97706",
       borderWidth: "1px",
       cornerRadius: "10px",
-      paddingAll: "10px",
+      paddingAll: "12px",
+      spacing: "xs",
       contents: [
         {
           type: "text",
-          text: `สีเสื้อมงคลเสริมความมั่นใจ: ${input.luckyColors.join(" / ")}`,
+          text: "ข้อควรระวังก่อนวันสำคัญ",
+          size: "xxs",
+          weight: "bold",
+          color: "#FBBF24"
+        },
+        {
+          type: "text",
+          text: input.cautionNote.trim(),
           size: "xs",
-          color: "#ECD29E",
-          wrap: true
+          color: "#FEF3C7",
+          wrap: true,
+          lineSpacing: "5px"
         }
       ]
     });
@@ -2562,6 +2827,508 @@ export function buildUpcomingEventNudgeFlexMessage(
         type: "box",
         layout: "vertical",
         paddingAll: "16px",
+        spacing: "md",
+        contents: bodyContents
+      },
+      footer: {
+        type: "box",
+        layout: "vertical",
+        paddingAll: "14px",
+        spacing: "sm",
+        contents: footerContents
+      }
+    }
+  };
+}
+
+export interface WeeklyCautionFlexInput {
+  personalCaution: PersonalizedDailyCaution;
+  formattedDateTh: string;
+  nickname?: string | null;
+  zodiacTh?: string | null;
+  liffUrl: string;
+  assetBaseUrl?: string;
+}
+
+export function buildWeeklyCautionFlexMessage(
+  input: WeeklyCautionFlexInput
+): LineFlexMessage {
+  const assetBaseUrl = resolveAssetBaseUrl(input.assetBaseUrl);
+  const { personalCaution } = input;
+  const bodyContents: Record<string, unknown>[] = [
+    buildPersonalizedCautionBox(personalCaution),
+    {
+      type: "text",
+      text: "อยากเปิดไพ่เช็กแนวทางวันนี้ หรือปรึกษาหมอดูต่อ แตะด้านล่างได้เลยนะคะ",
+      size: "xs",
+      color: "#D9CFE8",
+      wrap: true,
+      lineSpacing: "5px"
+    }
+  ];
+
+  const footerContents: Record<string, unknown>[] = [
+    {
+      type: "button",
+      style: "primary",
+      color: "#C69C53",
+      height: "sm",
+      action: {
+        type: "message",
+        label: "เปิดไพ่ประจำวัน",
+        text: "ดวงวันนี้"
+      }
+    },
+    {
+      type: "box",
+      layout: "vertical",
+      backgroundColor: "#140E20",
+      borderColor: "#2E2245",
+      borderWidth: "1px",
+      cornerRadius: "8px",
+      paddingAll: "9px",
+      action: {
+        type: "message",
+        label: "ปิดรับการแจ้งเตือน",
+        text: "ปิดแจ้งเตือน"
+      },
+      contents: [
+        {
+          type: "text",
+          text: "ปิดรับการแจ้งเตือน",
+          size: "xs",
+          color: "#B0A2C6",
+          align: "center"
+        }
+      ]
+    }
+  ];
+
+  return {
+    type: "flex",
+    altText: `${personalCaution.title}: ${personalCaution.caution}`.slice(0, 380),
+    contents: {
+      type: "bubble",
+      size: "mega",
+      styles: {
+        header: { backgroundColor: "#0B0712" },
+        body: { backgroundColor: "#140E20" },
+        footer: { backgroundColor: "#0B0712" }
+      },
+      header: buildMootiverseFlexHeader(
+        "คำเตือนดวงประจำสัปดาห์",
+        formatDailySubtitle(input.formattedDateTh, input.nickname, input.zodiacTh),
+        assetBaseUrl
+      ),
+      body: {
+        type: "box",
+        layout: "vertical",
+        paddingAll: "18px",
+        spacing: "md",
+        contents: bodyContents
+      },
+      footer: {
+        type: "box",
+        layout: "vertical",
+        paddingAll: "14px",
+        spacing: "sm",
+        contents: footerContents
+      }
+    }
+  };
+}
+
+export function buildCrisisSupportFlexMessage(
+  nickname?: string | null,
+  assetBaseUrl?: string
+): LineFlexMessage {
+  const resolvedAsset = resolveAssetBaseUrl(assetBaseUrl);
+  const cleanNick = nickname?.trim();
+  const who = cleanNick ? `คุณ${cleanNick}` : "คุณ";
+
+  return {
+    type: "flex",
+    altText: "คุณไม่ได้อยู่คนเดียวนะคะ · โทรสายด่วนสุขภาพจิต 1323 ฟรี 24 ชม.",
+    contents: {
+      type: "bubble",
+      size: "mega",
+      styles: {
+        header: { backgroundColor: "#0E221D" },
+        body: { backgroundColor: "#140E20" },
+        footer: { backgroundColor: "#0B0712" }
+      },
+      header: buildMootiverseFlexHeader(
+        "คุณไม่ได้อยู่คนเดียวนะคะ",
+        "ช่องทางขอความช่วยเหลือจากผู้เชี่ยวชาญ 24 ชม.",
+        resolvedAsset
+      ),
+      body: {
+        type: "box",
+        layout: "vertical",
+        paddingAll: "18px",
+        spacing: "md",
+        contents: [
+          {
+            type: "text",
+            text: `ตอนนี้${who}กำลังเผชิญความรู้สึกที่หนักมากอยู่ Mootiverse เป็นเพียง AI จึงไม่สามารถดูแลภาวะวิกฤตหรือแทนที่ผู้เชี่ยวชาญได้ อยากขอให้ลองคุยกับคนที่มีประสบการณ์และพร้อมรับฟังโดยไม่ตัดสินทันทีนะคะ`,
+            size: "xs",
+            color: "#F5F0FA",
+            wrap: true,
+            lineSpacing: "6px"
+          },
+          {
+            type: "box",
+            layout: "vertical",
+            backgroundColor: "#0E221D",
+            borderColor: "#6EC29C",
+            borderWidth: "1px",
+            cornerRadius: "12px",
+            paddingAll: "12px",
+            spacing: "xs",
+            contents: [
+              {
+                type: "text",
+                text: THAI_CRISIS_RESOURCES.hotline1323.label,
+                size: "xs",
+                weight: "bold",
+                color: "#6EC29C",
+                wrap: true
+              },
+              {
+                type: "text",
+                text: `สะมาริตันส์: ${THAI_CRISIS_RESOURCES.samaritans.number} · ฉุกเฉินการแพทย์: ${THAI_CRISIS_RESOURCES.emergency1669.number}`,
+                size: "xxs",
+                color: "#D9CFE8",
+                wrap: true
+              }
+            ]
+          }
+        ]
+      },
+      footer: {
+        type: "box",
+        layout: "vertical",
+        paddingAll: "14px",
+        spacing: "sm",
+        contents: [
+          {
+            type: "button",
+            style: "primary",
+            color: "#6EC29C",
+            height: "sm",
+            action: {
+              type: "uri",
+              label: "โทรสายด่วนสุขภาพจิต 1323",
+              uri: THAI_CRISIS_RESOURCES.hotline1323.telUri
+            }
+          },
+          {
+            type: "box",
+            layout: "horizontal",
+            spacing: "sm",
+            contents: [
+              {
+                type: "box",
+                layout: "vertical",
+                flex: 1,
+                backgroundColor: "#140E20",
+                borderColor: "#433263",
+                borderWidth: "1px",
+                cornerRadius: "8px",
+                paddingAll: "10px",
+                action: {
+                  type: "uri",
+                  label: "สะมาริตันส์",
+                  uri: THAI_CRISIS_RESOURCES.samaritans.telUri
+                },
+                contents: [
+                  {
+                    type: "text",
+                    text: "สะมาริตันส์ 02-113-6789",
+                    size: "xxs",
+                    weight: "bold",
+                    color: "#ECD29E",
+                    align: "center",
+                    wrap: true
+                  }
+                ]
+              },
+              {
+                type: "box",
+                layout: "vertical",
+                flex: 1,
+                backgroundColor: "#27131D",
+                borderColor: "#E07A85",
+                borderWidth: "1px",
+                cornerRadius: "8px",
+                paddingAll: "10px",
+                action: {
+                  type: "uri",
+                  label: "ฉุกเฉิน 1669",
+                  uri: THAI_CRISIS_RESOURCES.emergency1669.telUri
+                },
+                contents: [
+                  {
+                    type: "text",
+                    text: "ฉุกเฉิน 1669",
+                    size: "xxs",
+                    weight: "bold",
+                    color: "#F6A5AE",
+                    align: "center"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            type: "box",
+            layout: "vertical",
+            backgroundColor: "#140E20",
+            borderColor: "#2E2245",
+            borderWidth: "1px",
+            cornerRadius: "8px",
+            paddingAll: "9px",
+            action: {
+              type: "uri",
+              label: "ประเมินใจ · กรมสุขภาพจิต",
+              uri: THAI_CRISIS_RESOURCES.dmhCheckin.url
+            },
+            contents: [
+              {
+                type: "text",
+                text: "แบบประเมินสุขภาพใจ กรมสุขภาพจิต",
+                size: "xxs",
+                color: "#B8A3E3",
+                align: "center"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  };
+}
+
+export function buildCompanionInviteFlexMessage(
+  liffUrl: string,
+  assetBaseUrl?: string,
+  focusTopic?: string | null,
+  options?: { alreadyInLineMode?: boolean }
+): LineFlexMessage {
+  const resolvedAsset = resolveAssetBaseUrl(assetBaseUrl);
+  const baseUrl = liffUrl.trim();
+  const sep = baseUrl.includes("?") ? "&" : "?";
+  const topicParam = focusTopic?.trim()
+    ? `&topic=${encodeURIComponent(focusTopic.trim())}`
+    : "";
+  const alreadyInLineMode = options?.alreadyInLineMode === true;
+
+  const bodyContents: Record<string, unknown>[] = [
+    {
+      type: "text",
+      text: alreadyInLineMode
+        ? 'ตอนนี้ห้องแชตสลับมาเป็นโหมดมุมพักใจกับ "อุ่นใจ" แล้วค่ะ พิมพ์เล่าเรื่องที่อยู่ในใจได้เต็มที่เลยนะคะ (ไม่มีการดูดวง) หรือหากอยากเปลี่ยนเป็นโทรคุยด้วยเสียง แตะปุ่มด้านล่างได้ตลอดค่ะ'
+        : 'พื้นที่ปลอดภัยสำหรับพักหายใจและคุยระบายแบบไม่ตัดสินกับ "อุ่นใจ (Ounjai)" โดยไม่มีการดูดวง พิมพ์คุยในแชต LINE นี้หรือโทรคุยสดได้ตลอด 24 ชม. ค่ะ',
+      size: "xs",
+      color: "#F5F0FA",
+      wrap: true,
+      lineSpacing: "6px"
+    }
+  ];
+
+  if (focusTopic?.trim()) {
+    bodyContents.push({
+      type: "box",
+      layout: "vertical",
+      backgroundColor: "#1E1530",
+      borderColor: "#2E2245",
+      borderWidth: "1px",
+      cornerRadius: "10px",
+      paddingAll: "10px",
+      contents: [
+        {
+          type: "text",
+          text: `เรื่องที่อยากคลี่คลาย: ${focusTopic.trim()}`,
+          size: "xxs",
+          color: "#6EC29C",
+          wrap: true
+        }
+      ]
+    });
+  }
+
+  const footerContents: Record<string, unknown>[] = [];
+  if (alreadyInLineMode) {
+    if (baseUrl) {
+      footerContents.push({
+        type: "button",
+        style: "primary",
+        color: "#6EC29C",
+        height: "sm",
+        action: {
+          type: "uri",
+          label: "โทรคุยสดกับอุ่นใจ",
+          uri: `${baseUrl}${sep}teller=ounjai${topicParam}`
+        }
+      });
+    }
+  } else {
+    footerContents.push({
+      type: "button",
+      style: "primary",
+      color: "#6EC29C",
+      height: "sm",
+      action: {
+        type: "message",
+        label: "พิมพ์คุยกับอุ่นใจในแชตนี้",
+        text: "เปิดมุมพักใจ"
+      }
+    });
+    if (baseUrl) {
+      footerContents.push({
+        type: "box",
+        layout: "vertical",
+        backgroundColor: "#140E20",
+        borderColor: "#6EC29C",
+        borderWidth: "1px",
+        cornerRadius: "8px",
+        paddingAll: "10px",
+        action: {
+          type: "uri",
+          label: "โทรคุยสดกับอุ่นใจ",
+          uri: `${baseUrl}${sep}teller=ounjai${topicParam}`
+        },
+        contents: [
+          {
+            type: "text",
+            text: "โทรคุยสดกับอุ่นใจ",
+            size: "xs",
+            weight: "bold",
+            color: "#6EC29C",
+            align: "center"
+          }
+        ]
+      });
+    }
+  }
+
+  footerContents.push(
+    {
+      type: "box",
+      layout: "horizontal",
+      spacing: "sm",
+      contents: [
+        {
+          type: "box",
+          layout: "vertical",
+          flex: 1,
+          backgroundColor: "#140E20",
+          borderColor: "#2E2245",
+          borderWidth: "1px",
+          cornerRadius: "8px",
+          paddingAll: "9px",
+          action: {
+            type: "uri",
+            label: "โทร 1323",
+            uri: THAI_CRISIS_RESOURCES.hotline1323.telUri
+          },
+          contents: [
+            {
+              type: "text",
+              text: "โทร 1323",
+              size: "xs",
+              weight: "bold",
+              color: "#6EC29C",
+              align: "center"
+            }
+          ]
+        },
+        {
+          type: "box",
+          layout: "vertical",
+          flex: 1,
+          backgroundColor: "#140E20",
+          borderColor: "#2E2245",
+          borderWidth: "1px",
+          cornerRadius: "8px",
+          paddingAll: "9px",
+          action: {
+            type: "uri",
+            label: "ประเมินใจ",
+            uri: THAI_CRISIS_RESOURCES.dmhCheckin.url
+          },
+          contents: [
+            {
+              type: "text",
+              text: "ประเมินใจ",
+              size: "xs",
+              weight: "bold",
+              color: "#B8A3E3",
+              align: "center"
+            }
+          ]
+        }
+      ]
+    },
+    ...(alreadyInLineMode
+      ? [
+          {
+            type: "box",
+            layout: "vertical",
+            backgroundColor: "#140E20",
+            borderColor: "#433263",
+            borderWidth: "1px",
+            cornerRadius: "8px",
+            paddingAll: "9px",
+            action: {
+              type: "message",
+              label: "กลับโหมดดูดวง",
+              text: "กลับโหมดดูดวง"
+            },
+            contents: [
+              {
+                type: "text",
+                text: "กลับโหมดดูดวง (Mootiverse)",
+                size: "xs",
+                weight: "bold",
+                color: "#ECD29E",
+                align: "center"
+              }
+            ]
+          }
+        ]
+      : []),
+    {
+      type: "text",
+      text: "เพื่อนคุย AI เบื้องต้น ไม่ใช่แพทย์หรือนักจิตวิทยา · แตะปุ่มด้านบนเพื่อกลับโหมดดูดวงได้ทุกเมื่อ",
+      size: "xxs",
+      color: "#8E80A8",
+      align: "center",
+      wrap: true
+    }
+  );
+
+  return {
+    type: "flex",
+    altText: "มุมพักใจ · อุ่นใจ (Ounjai) — พื้นที่รับฟังไม่ตัดสิน โทรหรือพิมพ์คุยได้ตลอดค่ะ",
+    sender: buildOunjaiLineSender(assetBaseUrl),
+    contents: {
+      type: "bubble",
+      size: "mega",
+      styles: {
+        header: { backgroundColor: "#0E221D" },
+        body: { backgroundColor: "#140E20" },
+        footer: { backgroundColor: "#0B0712" }
+      },
+      header: buildMootiverseFlexHeader(
+        "มุมพักใจ · อุ่นใจ (Ounjai)",
+        "รับฟังไม่ตัดสิน · ไม่มีการดูดวง",
+        resolvedAsset
+      ),
+      body: {
+        type: "box",
+        layout: "vertical",
+        paddingAll: "18px",
         spacing: "md",
         contents: bodyContents
       },

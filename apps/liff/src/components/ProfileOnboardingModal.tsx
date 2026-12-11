@@ -169,7 +169,7 @@ export function ProfileOnboardingModal({
     e.preventDefault();
     const cleanName = nickname.trim();
     if (!cleanName) {
-      setError("กรุณาระบุชื่อเล่นที่อยากให้หมอดูเรียกค่ะ");
+      setError("กรุณาระบุชื่อเล่นที่อยากให้เรียกค่ะ");
       return;
     }
     if (!previewInfo) {
@@ -223,7 +223,7 @@ export function ProfileOnboardingModal({
         <div className="space-y-1.5 text-center">
           <div className="mx-auto inline-flex items-center gap-1.5 rounded-full border border-[#D4AF6A]/45 bg-[#1E1530] px-3 py-1 text-[11px] font-medium text-[#ECD29E]">
             <Sparkles className="h-3.5 w-3.5" />
-            <span>ตั้งค่าข้อมูลดวงครั้งแรก</span>
+            <span>ตั้งค่าโปรไฟล์ครั้งแรก (Mootiverse)</span>
           </div>
           <h2
             id="profile-onboarding-title"
@@ -232,7 +232,7 @@ export function ProfileOnboardingModal({
             กรอกชื่อเล่นและวันเดือนปีเกิด
           </h2>
           <p className="text-xs leading-relaxed text-[#B0A2C6]">
-            กรอกครั้งเดียว เพื่อให้หมอดูเรียกชื่อคุณถูก คำนวณช่วงอายุบนเส้นลายมือ ราศี และสีมงคลได้แม่นยำขึ้นค่ะ
+            กรอกครั้งเดียว เพื่อให้หมอดูและอุ่นใจเรียกชื่อคุณถูก พร้อมคำนวณช่วงอายุบนเส้นลายมือและดวงประจำวันได้แม่นยำขึ้นค่ะ
           </p>
         </div>
 

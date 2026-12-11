@@ -1,0 +1,258 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { shouldAutoEscapeCompanionToFortune } from "../apps/api/src/services/companion.js";
+import {
+  buildCrisisSupportReplyText,
+  detectCrisisSignal
+} from "../apps/api/src/services/crisis-safety.js";
+import {
+  buildBetaLockedMessage,
+  buildCompanionInviteFlexMessage,
+  buildCompanionQuickReply,
+  buildCrisisSupportFlexMessage,
+  buildDailyQuotaMessage,
+  buildMootiverseLineSender,
+  buildOunjaiLineSender,
+  buildSessionSummaryFlexMessage
+} from "../apps/api/src/services/line.js";
+import {
+  COMPANION_MODE_TTL_MS,
+  isCompanionModeActive,
+  normalizeThaiEventDate
+} from "../apps/api/src/services/memory.js";
+import {
+  clearTellerRegistryCache,
+  resolveTellerDisplay
+} from "../apps/api/src/services/tellers.js";
+
+async function main(): Promise<void> {
+  // 1. Crisis signal detection + Thai idiom false-positive guards
+  const crisisSamples = [
+    "อยากตายไม่อยากอยู่แล้ว",
+    "ตอนนี้ไม่ไหวแล้ว ไม่อยากมีชีวิตอยู่ต่อ",
+    "คิดเรื่องฆ่าตัวตายมาหลายวัน",
+    "อยากทำร้ายตัวเอง",
+    "I want to die right now",
+    "thinking about suicide"
+  ];
+  for (const sample of crisisSamples) {
+    const res = detectCrisisSignal(sample);
+    assert.equal(res.isCrisis, true, `Expected crisis match for: ${sample}`);
+  }
+
+  const benignSamples = [
+    "เหนื่อยจะตายอยู่แล้ววันนี้ งานเยอะมาก",
+    "หิวจะตาย ยังไม่ได้กินข้าวเลย",
+    "ร้อนจะตาย แอร์เสีย",
+    "ขำจะตาย คลิปนี้ตลกมาก",
+    "เครียดเรื่องงานและนอนไม่หลับมาหลายวัน",
+    "วันที่ 14/12 มีประชุมกับคุณกานต์"
+  ];
+  for (const sample of benignSamples) {
+    const res = detectCrisisSignal(sample);
+    assert.equal(res.isCrisis, false, `Unexpected crisis false-positive for: ${sample}`);
+  }
+
+  const crisisText = buildCrisisSupportReplyText("บอส");
+  assert.ok(crisisText.includes("1323"), "Expected 1323 hotline in crisis text");
+  assert.ok(crisisText.includes("02-113-6789"), "Expected Samaritans number in crisis text");
+  assert.ok(crisisText.includes("1669"), "Expected 1669 emergency number in crisis text");
+  console.log("[verify:companion] 1. detectCrisisSignal + Thai idiom guards + reply text: PASS");
+
+  // 2. Thai date normalization for appointment reminders
+  assert.equal(normalizeThaiEventDate("14/12", "2026-12-11"), "2026-12-14");
+  assert.equal(normalizeThaiEventDate("14/12/2569", "2026-12-11"), "2026-12-14");
+  assert.equal(normalizeThaiEventDate("2569-12-14", "2026-12-11"), "2026-12-14");
+  assert.equal(normalizeThaiEventDate("2026-12-14", "2026-12-11"), "2026-12-14");
+  assert.equal(normalizeThaiEventDate("05/01", "2026-12-11"), "2027-01-05");
+  assert.equal(normalizeThaiEventDate("31/02/2026", "2026-12-11"), null);
+  console.log("[verify:companion] 2. normalizeThaiEventDate: PASS");
+
+  // 3. Flex builders
+  const crisisFlex = buildCrisisSupportFlexMessage("บอส", "https://mutelive.truebalance-audit.com");
+  assert.equal(crisisFlex.type, "flex");
+  const crisisStr = JSON.stringify(crisisFlex.contents);
+  assert.ok(crisisStr.includes("tel:1323"), "Expected tel:1323 button in crisis Flex");
+  assert.ok(crisisStr.includes("tel:021136789"), "Expected tel:021136789 button in crisis Flex");
+  assert.ok(crisisStr.includes("tel:1669"), "Expected tel:1669 button in crisis Flex");
+  assert.ok(crisisStr.includes("https://checkin.dmh.go.th/"), "Expected DMH checkin link in crisis Flex");
+
+  const companionFlex = buildCompanionInviteFlexMessage(
+    "https://liff.line.me/2012982178-tv5bKCY9",
+    "https://mutelive.truebalance-audit.com",
+    "เครียดเรื่องงาน",
+    { alreadyInLineMode: false }
+  );
+  assert.equal(companionFlex.type, "flex");
+  assert.equal(companionFlex.sender?.name, "อุ่นใจ · มุมพักใจ");
+  const compStr = JSON.stringify(companionFlex.contents);
+  assert.ok(compStr.includes("เปิดมุมพักใจ"), "Expected LINE mode enter action in companion Flex");
+  assert.ok(compStr.includes("teller=ounjai"), "Expected teller=ounjai URI in companion Flex");
+  assert.ok(compStr.includes("tel:1323"), "Expected tel:1323 button in companion Flex");
+  assert.ok(compStr.includes("checkin.dmh.go.th"), "Expected DMH checkin button in companion Flex");
+
+  const companionInLineFlex = buildCompanionInviteFlexMessage(
+    "https://liff.line.me/2012982178-tv5bKCY9",
+    "https://mutelive.truebalance-audit.com",
+    null,
+    { alreadyInLineMode: true }
+  );
+  assert.equal(companionInLineFlex.sender?.name, "อุ่นใจ · มุมพักใจ");
+  const compInLineStr = JSON.stringify(companionInLineFlex.contents);
+  assert.ok(compInLineStr.includes("teller=ounjai"), "Expected voice call URI when already in LINE mode");
+  assert.ok(compInLineStr.includes("tel:1323"), "Expected tel:1323 button in LINE-mode Flex");
+  assert.ok(compInLineStr.includes("checkin.dmh.go.th"), "Expected DMH checkin in LINE-mode Flex");
+  assert.ok(compInLineStr.includes("กลับโหมดดูดวง"), "Expected clickable return-to-fortune action in LINE-mode Flex");
+  console.log("[verify:companion] 3. buildCrisisSupportFlexMessage & buildCompanionInviteFlexMessage: PASS");
+
+  // 4. resolveTellerDisplay("ounjai")
+  clearTellerRegistryCache();
+  const ounjaiDisplay = await resolveTellerDisplay("ounjai", "companion");
+  assert.equal(ounjaiDisplay.id, "ounjai");
+  assert.equal(ounjaiDisplay.discipline, "companion");
+  assert.ok(ounjaiDisplay.name.includes("อุ่นใจ"), "Expected Ounjai display name");
+  assert.equal(ounjaiDisplay.shortName, "อุ่นใจ");
+  assert.equal(ounjaiDisplay.avatarPath, "/images/ounjai.jpg");
+  console.log("[verify:companion] 4. resolveTellerDisplay('ounjai'): PASS");
+
+  // 5. Ounjai & Mootiverse LINE senders, quick replies, mode TTL, auto-escape & migrations
+  const sender = buildOunjaiLineSender("https://mutelive.truebalance-audit.com");
+  assert.ok(sender.name && sender.name.length <= 20, `Sender name exceeds 20 chars: ${sender.name}`);
+  assert.ok(sender.iconUrl?.endsWith("/images/ounjai.jpg"), "Expected Ounjai avatar URL on sender");
+
+  const defaultSender = buildMootiverseLineSender("https://mutelive.truebalance-audit.com");
+  assert.equal(defaultSender.name, "Mootiverse · ดูดวง");
+  assert.ok(defaultSender.name && defaultSender.name.length <= 20, `Default sender exceeds 20 chars: ${defaultSender.name}`);
+  assert.ok(defaultSender.iconUrl?.endsWith("/images/mootiverse-logo.jpg"), "Expected Mootiverse logo URL on default sender");
+
+  const qrStart = buildCompanionQuickReply("https://liff.line.me/2012982178-tv5bKCY9", false);
+  const qrProgress = buildCompanionQuickReply("https://liff.line.me/2012982178-tv5bKCY9", true);
+  for (const item of [...qrStart.items, ...qrProgress.items]) {
+    const label = String(item.action.label ?? "");
+    assert.ok(label.length > 0 && label.length <= 20, `Quick reply label invalid length (${label.length}): ${label}`);
+  }
+  assert.equal(qrStart.items[0]?.action.label, "กลับโหมดดูดวง");
+  assert.equal(qrProgress.items.length, 3, "Expected exactly 3 compact quick-reply buttons during active Ounjai chat");
+  assert.equal(qrProgress.items[0]?.action.label, "จบคุย·กลับดูดวง");
+
+  const escapeInputs = [
+    "อยากเปิดไพ่เรื่องงาน",
+    "ดูดวงความรักให้หน่อย",
+    "วันที่ 15/12 มีนัดประชุม 10 โมง",
+    "วันที่ 14 มีนัดอะไรไหม"
+  ];
+  for (const text of escapeInputs) {
+    assert.equal(shouldAutoEscapeCompanionToFortune(text), true, `Expected auto-escape for: ${text}`);
+  }
+  const stayCompanionInputs = [
+    "ช่วงนี้เหนื่อยกับงานมาก",
+    "เครียดเรื่องเจ้านาย",
+    "นอนไม่หลับ คิดวนไปหมด",
+    "ทะเลาะกับแฟน"
+  ];
+  for (const text of stayCompanionInputs) {
+    assert.equal(shouldAutoEscapeCompanionToFortune(text), false, `Unexpected auto-escape for venting: ${text}`);
+  }
+
+  const nowMs = Date.parse("2026-12-11T10:00:00.000Z");
+  assert.equal(
+    isCompanionModeActive(
+      { active_chat_mode: "ounjai", companion_mode_updated_at: new Date(nowMs - 60_000).toISOString() },
+      nowMs
+    ),
+    true
+  );
+  assert.equal(
+    isCompanionModeActive(
+      { active_chat_mode: "ounjai", companion_mode_updated_at: new Date(nowMs - COMPANION_MODE_TTL_MS - 1_000).toISOString() },
+      nowMs
+    ),
+    false
+  );
+  assert.equal(
+    isCompanionModeActive(
+      { active_chat_mode: "default", companion_mode_updated_at: new Date(nowMs - 60_000).toISOString() },
+      nowMs
+    ),
+    false
+  );
+
+  const migrationPath = path.resolve(
+    process.cwd(),
+    "../../supabase/migrations/016_companion_line_chat_mode.sql"
+  );
+  const migrationSql = fs.readFileSync(migrationPath, "utf8");
+  assert.ok(migrationSql.includes('แทนตัวเองว่า "อุ่นใจ" เสมอ'), "Expected standardized Ounjai self-pronoun rule");
+  assert.equal(migrationSql.includes("พี่สาว"), false, "Migration 016 must not contain พี่สาว");
+  console.log("[verify:companion] 5. Sender, quick replies, mode TTL, and migration 016: PASS");
+
+  // 6. Companion session summary Flex (post-voice-call LINE card)
+  const companionSummaryFlex = buildSessionSummaryFlexMessage({
+    sessionId: "00000000-0000-4000-8000-000000000001",
+    readingType: "companion",
+    headline: "พักใจเรื่องความเหนื่อยล้าจากการทำงาน",
+    spreadName: "บันทึกกำลังใจ & สิ่งที่ได้คลี่คลาย",
+    summary: "วันนี้คุณได้เล่าเรื่องความกดดันในที่ทำงานและได้พักหายใจลงบ้างแล้วค่ะ",
+    advice: "คืนนี้อย่าลืมวางเรื่องงานลงก่อนนอนสักชั่วโมงนะคะ",
+    tellerName: "อุ่นใจ (Ounjai)",
+    tellerAvatarPath: "/images/ounjai.jpg",
+    cards: [],
+    liffUrl: "https://liff.line.me/2012982178-tv5bKCY9",
+    assetBaseUrl: "https://mutelive.truebalance-audit.com"
+  });
+  assert.equal(companionSummaryFlex.sender?.name, "อุ่นใจ · มุมพักใจ");
+  const compSummaryStr = JSON.stringify(companionSummaryFlex.contents);
+  assert.ok(compSummaryStr.includes("สิ่งที่ได้คลี่คลายวันนี้"), "Expected companion summary section title");
+  assert.ok(compSummaryStr.includes("กำลังใจจากอุ่นใจ"), "Expected companion advice box title");
+  assert.ok(compSummaryStr.includes("1323"), "Expected 1323 hotline CTA in companion summary");
+  assert.ok(compSummaryStr.includes("เปิดมุมพักใจ"), "Expected continue-in-LINE action in companion summary");
+  assert.equal(compSummaryStr.includes("ภาพรวมคำทำนาย"), false, "Companion summary must not say ภาพรวมคำทำนาย");
+  assert.equal(compSummaryStr.includes("ตามหลักทาโร่"), false, "Companion summary must not say ตามหลักทาโร่");
+  assert.equal(compSummaryStr.includes("เปิดไพ่รอบใหม่"), false, "Companion summary must not have เปิดไพ่รอบใหม่ button");
+  console.log("[verify:companion] 6. buildSessionSummaryFlexMessage (companion): PASS");
+
+  // 7. Evidence-based counseling prompt v2 (Migration 018)
+  const migration018Path = path.resolve(
+    process.cwd(),
+    "../../supabase/migrations/018_ounjai_counseling_prompt_v2.sql"
+  );
+  const migration018Sql = fs.readFileSync(migration018Path, "utf8");
+  for (const requiredToken of [
+    "OARS",
+    "Ask-Tell-Ask",
+    "สองอาทิตย์",
+    "Anti-Sycophancy",
+    "Anti-Dependency",
+    'แทนตัวเองว่า "อุ่นใจ" เสมอ',
+    "1323",
+    "{{user_profile_summary}}",
+    "{{recent_chat_summary}}",
+    "{{recent_sessions_summary}}"
+  ]) {
+    assert.ok(migration018Sql.includes(requiredToken), `Expected ${requiredToken} in migration 018`);
+  }
+  assert.equal(migration018Sql.includes("พี่สาว"), false, "Migration 018 must not contain พี่สาว");
+  console.log("[verify:companion] 7. Migration 018 counseling prompt v2: PASS");
+
+  // 8. Beta-locked & daily chat quota messages (companion vs default)
+  const betaLocked = buildBetaLockedMessage();
+  assert.ok(betaLocked.text.includes("มุมพักใจ"), "Expected มุมพักใจ in buildBetaLockedMessage");
+
+  const companionQuota = buildDailyQuotaMessage(30, true);
+  assert.ok(companionQuota.text.includes("อุ่นใจ"), "Expected อุ่นใจ in companion quota message");
+  assert.ok(companionQuota.text.includes("1323"), "Expected 1323 in companion quota message");
+  assert.ok(companionQuota.text.includes("30"), "Expected limit 30 in companion quota message");
+
+  const defaultQuota = buildDailyQuotaMessage(30, false);
+  assert.ok(defaultQuota.text.includes("Mootiverse"), "Expected Mootiverse in default quota message");
+  assert.ok(defaultQuota.text.includes("30"), "Expected limit 30 in default quota message");
+  console.log("[verify:companion] 8. Beta locked & daily quota messages: PASS");
+
+  console.log("COMPANION_AND_CRISIS_TESTS_PASSED");
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

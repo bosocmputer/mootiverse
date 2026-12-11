@@ -6,7 +6,7 @@ import { computeThaiAstrology } from "./astrology.js";
 import {
   getBangkokDateInfo,
   getExistingDailyHoroscopeForUser,
-  getLuckyColorsForDate,
+  getPersonalizedDailyCautionForUser,
   revealDailyHoroscopeCardForUser
 } from "./daily-horoscope.js";
 import {
@@ -15,6 +15,7 @@ import {
   buildDailyHoroscopePickFlexMessage,
   buildFollowUpFlexMessage,
   buildUpcomingEventNudgeFlexMessage,
+  buildWeeklyCautionFlexMessage,
   type LineFlexMessage,
   pushLineMessages
 } from "./line.js";
@@ -58,7 +59,7 @@ export async function getUserNotificationPrefs(
   const res = await pool.query<UserNotificationPrefs>(
     `select
        coalesce(notifications_enabled, true) as notifications_enabled,
-       coalesce(daily_horoscope_enabled, true) as daily_horoscope_enabled
+       coalesce(daily_horoscope_enabled, false) as daily_horoscope_enabled
      from public.users
      where line_user_id = $1`,
     [lineUserId]
@@ -66,7 +67,7 @@ export async function getUserNotificationPrefs(
   return (
     res.rows[0] ?? {
       notifications_enabled: true,
-      daily_horoscope_enabled: true
+      daily_horoscope_enabled: false
     }
   );
 }
@@ -90,7 +91,7 @@ export async function setUserNotificationPrefs(
      where line_user_id = $1
      returning
        coalesce(notifications_enabled, true) as notifications_enabled,
-       coalesce(daily_horoscope_enabled, true) as daily_horoscope_enabled`,
+       coalesce(daily_horoscope_enabled, false) as daily_horoscope_enabled`,
     [
       lineUserId,
       typeof patch.notifications_enabled === "boolean"
@@ -105,7 +106,7 @@ export async function setUserNotificationPrefs(
   return (
     res.rows[0] ?? {
       notifications_enabled: true,
-      daily_horoscope_enabled: true
+      daily_horoscope_enabled: false
     }
   );
 }
@@ -124,7 +125,7 @@ async function fetchUserDailyMeta(lineUserId: string): Promise<{
     `select
        nickname,
        birth_date::text as birth_date,
-       coalesce(daily_horoscope_enabled, true) as daily_horoscope_enabled
+       coalesce(daily_horoscope_enabled, false) as daily_horoscope_enabled
      from public.users
      where line_user_id = $1`,
     [lineUserId]
@@ -133,7 +134,7 @@ async function fetchUserDailyMeta(lineUserId: string): Promise<{
     userRes.rows[0] ?? {
       nickname: null,
       birth_date: null,
-      daily_horoscope_enabled: true
+      daily_horoscope_enabled: false
     }
   );
 }
@@ -169,13 +170,13 @@ export async function buildDailyHoroscopeMessageForUser(
     }
   }
 
-  const { dateInfo, luckyColors, luckyColorsTitle, isPersonalizedColors } =
-    getLuckyColorsForDate(undefined, user.birth_date);
+  const dateInfo = getBangkokDateInfo();
+  const personalCaution = await getPersonalizedDailyCautionForUser(lineUserId, {
+    dateIso: dateInfo.dateIso
+  });
   return buildDailyHoroscopePickFlexMessage({
     dateInfo,
-    luckyColors,
-    luckyColorsTitle,
-    isPersonalizedColors,
+    personalCaution,
     nickname: user.nickname,
     zodiacTh: astro?.zodiacTh ?? null,
     dailyHoroscopeEnabled: user.daily_horoscope_enabled
@@ -240,8 +241,8 @@ export async function getRetentionStats(): Promise<RetentionStats> {
          count(*) filter (
            where is_beta_allowed = true
              and coalesce(notifications_enabled, true) = true
-             and coalesce(daily_horoscope_enabled, true) = true
-             and coalesce(consecutive_ignored_daily_pushes, 0) < 5
+             and coalesce(daily_horoscope_enabled, false) = true
+             and coalesce(consecutive_ignored_daily_pushes, 0) < 2
          )::int as daily_subscribers,
          count(*) filter (
            where is_beta_allowed = true and coalesce(notifications_enabled, true) = true
@@ -377,17 +378,21 @@ async function runMorningHoroscopeTick(dateIso: string): Promise<void> {
     line_user_id: string;
     nickname: string | null;
     birth_date: string | null;
+    consecutive_ignored_daily_pushes: number;
   }>(
     `select
        line_user_id,
        nickname,
-       birth_date::text as birth_date
+       birth_date::text as birth_date,
+       coalesce(consecutive_ignored_daily_pushes, 0)::int as consecutive_ignored_daily_pushes
      from public.users
      where is_beta_allowed = true
        and coalesce(notifications_enabled, true) = true
-       and coalesce(daily_horoscope_enabled, true) = true
-       and coalesce(consecutive_ignored_daily_pushes, 0) < 5
+       and coalesce(daily_horoscope_enabled, false) = true
+       and coalesce(consecutive_ignored_daily_pushes, 0) < 2
+       and (companion_mode_updated_at is null or companion_mode_updated_at < now() - interval '12 hours')
        and (last_daily_sent_date is null or last_daily_sent_date < $1::date)
+       and (last_push_sent_date is null or last_push_sent_date < $1::date)
        and not exists (
          select 1
          from public.user_daily_horoscopes h
@@ -401,18 +406,20 @@ async function runMorningHoroscopeTick(dateIso: string): Promise<void> {
 
   if (usersRes.rows.length === 0) return;
 
+  const dateInfo = getBangkokDateInfo();
   for (const user of usersRes.rows) {
-    const { dateInfo, luckyColors, luckyColorsTitle, isPersonalizedColors } =
-      getLuckyColorsForDate(dateIso, user.birth_date);
     const astro = computeThaiAstrology(user.birth_date);
+    const personalCaution = await getPersonalizedDailyCautionForUser(user.line_user_id, {
+      dateIso
+    });
+    const isFinalBeforePause = user.consecutive_ignored_daily_pushes >= 1;
     const flex = buildDailyHoroscopePickFlexMessage({
       dateInfo,
-      luckyColors,
-      luckyColorsTitle,
-      isPersonalizedColors,
+      personalCaution,
       nickname: user.nickname,
       zodiacTh: astro?.zodiacTh ?? null,
-      dailyHoroscopeEnabled: true
+      dailyHoroscopeEnabled: true,
+      isFinalBeforePause
     });
 
     const pushRes = await pushLineMessages(user.line_user_id, [flex]);
@@ -420,6 +427,7 @@ async function runMorningHoroscopeTick(dateIso: string): Promise<void> {
       await pool.query(
         `update public.users
          set last_daily_sent_date = $2::date,
+             last_push_sent_date = $2::date,
              consecutive_ignored_daily_pushes = coalesce(consecutive_ignored_daily_pushes, 0) + 1,
              updated_at = now()
          where line_user_id = $1`,
@@ -433,10 +441,77 @@ async function runMorningHoroscopeTick(dateIso: string): Promise<void> {
   }
 }
 
+async function runWeeklyCautionTick(todayIso: string): Promise<void> {
+  const pool = getPool();
+  const usersRes = await pool.query<{
+    line_user_id: string;
+    nickname: string | null;
+    birth_date: string | null;
+  }>(
+    `select
+       line_user_id,
+       nickname,
+       birth_date::text as birth_date
+     from public.users
+     where is_beta_allowed = true
+       and coalesce(notifications_enabled, true) = true
+       and (
+         coalesce(daily_horoscope_enabled, false) = false
+         or coalesce(consecutive_ignored_daily_pushes, 0) >= 2
+       )
+       and coalesce(consecutive_ignored_pushes, 0) < 2
+       and (last_push_sent_date is null or last_push_sent_date < $1::date)
+       and (
+         last_weekly_caution_sent_date is null
+         or last_weekly_caution_sent_date <= ($1::date - interval '6 days')
+       )
+       and (birth_date is not null or last_user_activity_at is not null)
+     order by updated_at asc
+     limit 30`,
+    [todayIso]
+  );
+
+  if (usersRes.rows.length === 0) return;
+
+  const dateInfo = getBangkokDateInfo();
+  for (const user of usersRes.rows) {
+    const astro = computeThaiAstrology(user.birth_date);
+    const personalCaution = await getPersonalizedDailyCautionForUser(user.line_user_id, {
+      dateIso: todayIso,
+      isWeekly: true
+    });
+    const flex = buildWeeklyCautionFlexMessage({
+      personalCaution,
+      formattedDateTh: dateInfo.formattedDateTh,
+      nickname: user.nickname,
+      zodiacTh: astro?.zodiacTh ?? null,
+      liffUrl: env.PUBLIC_LIFF_URL
+    });
+
+    const pushRes = await pushLineMessages(user.line_user_id, [flex]);
+    if (pushRes.sent) {
+      await pool.query(
+        `update public.users
+         set last_weekly_caution_sent_date = $2::date,
+             last_push_sent_date = $2::date,
+             consecutive_ignored_pushes = coalesce(consecutive_ignored_pushes, 0) + 1,
+             updated_at = now()
+         where line_user_id = $1`,
+        [user.line_user_id, todayIso]
+      );
+    } else if (pushRes.error) {
+      console.warn(
+        `[Retention] Weekly caution push skipped for ${user.line_user_id}: ${pushRes.error}`
+      );
+    }
+  }
+}
+
 async function runBirthdayTick(
   month: number,
   day: number,
-  year: number
+  year: number,
+  todayIso: string
 ): Promise<void> {
   const pool = getPool();
   const usersRes = await pool.query<{
@@ -472,15 +547,16 @@ async function runBirthdayTick(
       await pool.query(
         `update public.users
          set last_birthday_sent_year = $2,
+             last_push_sent_date = $3::date,
              updated_at = now()
          where line_user_id = $1`,
-        [user.line_user_id, year]
+        [user.line_user_id, year, todayIso]
       );
     }
   }
 }
 
-async function runFollowUpTick(): Promise<void> {
+async function runFollowUpTick(todayIso: string): Promise<void> {
   const pool = getPool();
   const candidates = await pool.query<{
     session_id: string;
@@ -504,14 +580,17 @@ async function runFollowUpTick(): Promise<void> {
      where u.is_beta_allowed = true
        and coalesce(u.notifications_enabled, true) = true
        and coalesce(u.consecutive_ignored_pushes, 0) < 2
+       and (u.last_push_sent_date is null or u.last_push_sent_date < $1::date)
        and (u.last_followup_sent_at is null or u.last_followup_sent_at < now() - interval '7 days')
        and s.status in ('completed', 'timeout')
+       and coalesce(s.reading_type, 'tarot') <> 'companion'
        and s.ai_summary is not null
        and s.followup_sent_at is null
        and s.created_at between now() - interval '7 days' and now() - interval '5 days'
        and coalesce(u.last_user_activity_at, s.created_at) < now() - interval '48 hours'
      order by u.line_user_id, s.created_at desc
-     limit 15`
+     limit 15`,
+    [todayIso]
   );
 
   for (const row of candidates.rows) {
@@ -551,10 +630,11 @@ async function runFollowUpTick(): Promise<void> {
         pool.query(
           `update public.users
            set last_followup_sent_at = now(),
+               last_push_sent_date = $2::date,
                consecutive_ignored_pushes = coalesce(consecutive_ignored_pushes, 0) + 1,
                updated_at = now()
            where line_user_id = $1`,
-          [row.line_user_id]
+          [row.line_user_id, todayIso]
         )
       ]);
     } else if (pushRes.error) {
@@ -623,10 +703,12 @@ async function runUpcomingEventNudgeTick(todayIso: string): Promise<void> {
        and coalesce(notifications_enabled, true) = true
        and coalesce(memory_opt_out, false) = false
        and coalesce(consecutive_ignored_pushes, 0) < 2
+       and (last_push_sent_date is null or last_push_sent_date < $1::date)
        and jsonb_typeof(memory_state->'upcomingEvents') = 'array'
        and jsonb_array_length(memory_state->'upcomingEvents') > 0
      order by updated_at asc
-     limit 30`
+     limit 30`,
+    [todayIso]
   );
 
   for (const row of candidates.rows) {
@@ -653,9 +735,11 @@ async function runUpcomingEventNudgeTick(todayIso: string): Promise<void> {
     const evDateInfo = getBangkokDateInfo(
       new Date(`${ev.eventDate}T12:00:00+07:00`)
     );
-    const lucky =
+    const preCaution =
       nudgeKind === "pre_event"
-        ? getLuckyColorsForDate(ev.eventDate, row.birth_date)
+        ? await getPersonalizedDailyCautionForUser(row.line_user_id, {
+            dateIso: todayIso
+          }).catch(() => null)
         : null;
 
     const flex = buildUpcomingEventNudgeFlexMessage({
@@ -663,9 +747,7 @@ async function runUpcomingEventNudgeTick(todayIso: string): Promise<void> {
       nickname: row.nickname,
       eventTitle: ev.title,
       eventDateTh: evDateInfo.formattedDateTh,
-      luckyColors: lucky
-        ? Array.from(new Set([lucky.luckyColors.work, lucky.luckyColors.money].filter(Boolean)))
-        : undefined,
+      cautionNote: preCaution?.caution ?? null,
       liffUrl: env.PUBLIC_LIFF_URL
     });
 
@@ -685,10 +767,11 @@ async function runUpcomingEventNudgeTick(todayIso: string): Promise<void> {
       await pool.query(
         `update public.users
          set memory_state = $2::jsonb,
+             last_push_sent_date = $3::date,
              consecutive_ignored_pushes = coalesce(consecutive_ignored_pushes, 0) + 1,
              updated_at = now()
          where line_user_id = $1`,
-        [row.line_user_id, JSON.stringify(nextState)]
+        [row.line_user_id, JSON.stringify(nextState), todayIso]
       );
     } else if (pushRes.error) {
       console.warn(
@@ -700,10 +783,12 @@ async function runUpcomingEventNudgeTick(todayIso: string): Promise<void> {
 
 /**
  * Periodic retention scheduler checking Bangkok wall-clock windows:
- * - 07:30-09:00: Opt-in daily horoscope + lucky shirt colors
- * - 08:30-10:00: Annual birthday card
+ * - 07:30-08:59: Opt-in daily horoscope + personalized caution (2-day auto-pause)
+ * - Mon 08:00-08:59: Weekly personalized caution push (for daily opt-outs / paused users)
+ * - 08:30-09:59: Annual birthday card
  * - 08:00-10:30 & 19:00-20:30: Pre-event / post-event milestone nudges
  * - 19:30-20:30: 5-day post-reading personalized follow-up (max 1/week, 2-strike auto-pause)
+ * All non-birthday pushes share a global 1-push/day cap per user.
  */
 export async function runRetentionTick(): Promise<void> {
   if (retentionTickRunning) return;
@@ -721,10 +806,14 @@ export async function runRetentionTick(): Promise<void> {
       await runMorningHoroscopeTick(nowBkk.dateIso);
     }
 
+    if (settings.enable_followup_push && nowBkk.weekdayIndex === 1 && nowBkk.hour === 8) {
+      await runWeeklyCautionTick(nowBkk.dateIso);
+    }
+
     const inBirthdayWindow =
       (nowBkk.hour === 8 && nowBkk.minute >= 30) || nowBkk.hour === 9;
     if (settings.enable_birthday_push && inBirthdayWindow) {
-      await runBirthdayTick(nowBkk.month, nowBkk.day, nowBkk.year);
+      await runBirthdayTick(nowBkk.month, nowBkk.day, nowBkk.year, nowBkk.dateIso);
     }
 
     const inEventNudgeWindow =
@@ -741,7 +830,7 @@ export async function runRetentionTick(): Promise<void> {
       (nowBkk.hour === 19 && nowBkk.minute >= 30) ||
       (nowBkk.hour === 20 && nowBkk.minute <= 30);
     if (settings.enable_followup_push && inEveningWindow) {
-      await runFollowUpTick();
+      await runFollowUpTick(nowBkk.dateIso);
     }
   } finally {
     retentionTickRunning = false;

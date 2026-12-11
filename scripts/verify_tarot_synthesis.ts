@@ -10,7 +10,11 @@ import {
   formatTarotSynthesisForPrompt,
   type SpreadDefinition
 } from "../apps/api/src/services/tarot-kb.js";
-import { sanitizeTranscriptText } from "../apps/liff/src/hooks/useGeminiLive.js";
+import {
+  isPacingCheckNotFarewell,
+  looksAbruptlyCutOff,
+  sanitizeTranscriptText
+} from "../apps/liff/src/hooks/useGeminiLive.js";
 
 interface RawCardJson {
   card_id: number;
@@ -152,6 +156,28 @@ async function main(): Promise<void> {
     "สวัสดีค่ะ คำออยนะคะ วันนี้อยากให้คำออยช่วยดูเรื่องไหนเป็นพิเศษคะ?"
   );
   console.log("[verify:tarot] 5. Voice transcript foreign-script filter & Thai spacing fix: PASS");
+
+  // 6. Voice turn cutoff & pacing-check accidental hang-up guard
+  assert.equal(
+    looksAbruptlyCutOff(
+      "เข้าใจค่ะคุณบอสไพ่เด็กถือไม้เท้าหัวตั้งอาจหมายถึงโอกาสที่เข้ามาในรูปแบบของการได้รับมอบหมายโดยตรงซึ่งอาจไม่ตรงกับความถนัดหรือความรู้สึกของคุณ"
+    ),
+    true
+  );
+  assert.equal(
+    looksAbruptlyCutOff(
+      "พลังรวมทั้งกระดานบ่งชี้ว่ามีโอกาสสูงที่คุณบอสจะได้แสดงบทบาทในสัมมนาครั้งนี้ค่ะฟังแล้วรู้สึกตรงกับ"
+    ),
+    true
+  );
+  assert.equal(
+    looksAbruptlyCutOff("เข้าใจเลยค่ะคุณบอส เดี๋ยวเซียช่วยดูมุมที่ปรับใช้ได้จริงให้นะคะ"),
+    false
+  );
+  assert.equal(isPacingCheckNotFarewell("จบเนี่ย"), true);
+  assert.equal(isPacingCheckNotFarewell("จบ หรือ ยัง"), true);
+  assert.equal(isPacingCheckNotFarewell("ขอบคุณมากครับ วางสายเลย"), false);
+  console.log("[verify:tarot] 6. Voice turn cutoff & pacing-check guard: PASS");
 }
 
 main().catch((err) => {

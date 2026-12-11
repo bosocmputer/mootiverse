@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
+import { computeThaiAstrology } from "../apps/api/src/services/astrology.js";
 import {
+  buildPersonalizedDailyCaution,
   getBangkokDateInfo,
   THAI_DAILY_LUCKY_COLORS,
   type DailyHoroscopePayload
 } from "../apps/api/src/services/daily-horoscope.js";
 import {
   buildDailyHoroscopeFlexMessage,
-  buildDailyHoroscopePickFlexMessage
+  buildDailyHoroscopePickFlexMessage,
+  buildWeeklyCautionFlexMessage
 } from "../apps/api/src/services/line.js";
 import {
   clearTellerRegistryCache,
@@ -57,7 +60,7 @@ async function main(): Promise<void> {
     chosenSlot: 2
   };
 
-  // 1. Test buildDailyHoroscopeFlexMessage
+  // 1. Test buildDailyHoroscopeFlexMessage (no สีเสื้อ + header + caution box)
   const dailyFlex = buildDailyHoroscopeFlexMessage({
     horoscope: sampleHoroscope,
     nickname: "บอส",
@@ -70,8 +73,12 @@ async function main(): Promise<void> {
   });
 
   assert.equal(dailyFlex.type, "flex");
+  assert.ok(!dailyFlex.altText.includes("สีเสื้อ"), "dailyFlex.altText must NOT contain 'สีเสื้อ'");
   const dailyBubble = dailyFlex.contents as Record<string, unknown>;
   assert.equal(dailyBubble.type, "bubble");
+  const dailyFlexStr = JSON.stringify(dailyBubble);
+  assert.ok(!dailyFlexStr.includes("สีเสื้อ"), "dailyFlex bubble must NOT contain 'สีเสื้อ'");
+  assert.ok(dailyFlexStr.includes("ดวงประจำวัน & ข้อควรระวัง"), "Expected 'ดวงประจำวัน & ข้อควรระวัง' header");
 
   const dailyBody = dailyBubble.body as { contents: Record<string, unknown>[] };
   const tarotCardContainer = dailyBody.contents[0] as { contents: Record<string, unknown>[] };
@@ -132,21 +139,50 @@ async function main(): Promise<void> {
     !noCautionNodes.some((n) => n.text === "ข้อควรระวังวันนี้"),
     "Expected caution box to be omitted when dailyCaution is null"
   );
-  console.log("[verify:daily] 1. buildDailyHoroscopeFlexMessage layout/caution/pill: PASS");
+  console.log("[verify:daily] 1. buildDailyHoroscopeFlexMessage layout/caution/no-shirt-color: PASS");
 
-  // 2. Test buildDailyHoroscopePickFlexMessage
+  // 2. Test buildPersonalizedDailyCaution (with birth_date + palm vs without birth_date)
+  const astroBoss = computeThaiAstrology("1994-05-10");
+  assert.ok(astroBoss, "Expected valid Thai astrology for 1994-05-10");
+  const personalWithProfile = buildPersonalizedDailyCaution({
+    dateInfo,
+    nickname: "บอส",
+    astrology: astroBoss,
+    palmSummary: {
+      headline: "เส้นสมองยาวเด่น",
+      caution: "ระวังความเครียดสะสมจากการรับภาระงานหลายด้านพร้อมกัน"
+    }
+  });
+  assert.ok(personalWithProfile.title.includes("บอส"), "Expected personalized nickname in title");
+  assert.ok(personalWithProfile.caution.length > 10, "Expected non-empty personalized caution");
+  assert.ok(
+    personalWithProfile.sourceTags.includes("ลายมือล่าสุด"),
+    "Expected 'ลายมือล่าสุด' in sourceTags"
+  );
+
+  const personalNoBirthDate = buildPersonalizedDailyCaution({
+    dateInfo,
+    nickname: null,
+    astrology: null
+  });
+  assert.ok(personalNoBirthDate.title.includes("วันนี้คุณ"), "Expected generic title without nickname");
+  assert.ok(personalNoBirthDate.caution.length > 10, "Expected non-empty fallback caution");
+  assert.ok(personalNoBirthDate.actionTip.length > 5, "Expected non-empty actionTip");
+  console.log("[verify:daily] 2. buildPersonalizedDailyCaution (with & without birth_date): PASS");
+
+  // 3. Test buildDailyHoroscopePickFlexMessage + isFinalBeforePause
   const pickFlex = buildDailyHoroscopePickFlexMessage({
     dateInfo,
-    luckyColors,
-    luckyColorsTitle: "สีเสื้อมงคลประจำวัน",
-    isPersonalizedColors: false,
+    personalCaution: personalWithProfile,
     nickname: "บอส",
-    zodiacTh: "ราศีพฤษภ",
+    zodiacTh: astroBoss.zodiacTh,
     dailyHoroscopeEnabled: true,
+    isFinalBeforePause: true,
     assetBaseUrl: "https://mutelive.truebalance-audit.com"
   });
 
   assert.equal(pickFlex.type, "flex");
+  assert.ok(!pickFlex.altText.includes("สีเสื้อ"), "pickFlex.altText must NOT contain 'สีเสื้อ'");
   const pickBubble = pickFlex.contents as Record<string, unknown>;
   assert.equal(pickBubble.type, "bubble");
   const pickNodes = collectNodes(pickBubble);
@@ -162,14 +198,39 @@ async function main(): Promise<void> {
   }
 
   const pickJson = JSON.stringify(pickBubble);
-  assert.ok(pickJson.includes("สีเสื้อมงคลประจำวัน"), "Expected lucky colors title");
-  assert.ok(pickJson.includes("การงาน") && pickJson.includes(luckyColors.work), "Expected work lucky color");
-  assert.ok(pickJson.includes("การเงิน") && pickJson.includes(luckyColors.money), "Expected money lucky color");
-  assert.ok(pickJson.includes("เมตตา/รัก") && pickJson.includes(luckyColors.love), "Expected love lucky color");
-  assert.ok(pickJson.includes("ควรเลี่ยง") && pickJson.includes(luckyColors.avoid), "Expected avoid color");
-  console.log("[verify:daily] 2. buildDailyHoroscopePickFlexMessage 3 slots & lucky colors: PASS");
+  assert.ok(!pickJson.includes("สีเสื้อ"), "pickBubble must NOT contain 'สีเสื้อ'");
+  assert.ok(pickJson.includes("ดวงประจำวัน & ข้อควรระวัง"), "Expected Pick card header");
+  assert.ok(pickJson.includes(personalWithProfile.caution), "Expected personalized caution on Pick card");
+  assert.ok(
+    pickJson.includes("ดวงวันนี้") && pickJson.includes("เปิดดวงเช้า"),
+    "Expected polite auto-pause + reopen notice when isFinalBeforePause is true"
+  );
+  console.log("[verify:daily] 3. buildDailyHoroscopePickFlexMessage 3 slots, caution & isFinalBeforePause: PASS");
 
-  // 3. Test TELLER_ID_REGEX, DISCIPLINE_SLUG_REGEX, resolveTellerDisplay
+  // 4. Test buildWeeklyCautionFlexMessage
+  const weeklyCaution = buildPersonalizedDailyCaution({
+    dateInfo,
+    nickname: "บอส",
+    astrology: astroBoss,
+    isWeekly: true
+  });
+  const weeklyFlex = buildWeeklyCautionFlexMessage({
+    personalCaution: weeklyCaution,
+    formattedDateTh: dateInfo.formattedDateTh,
+    nickname: "บอส",
+    zodiacTh: astroBoss.zodiacTh,
+    liffUrl: "https://liff.line.me/2000000000-test",
+    assetBaseUrl: "https://mutelive.truebalance-audit.com"
+  });
+  assert.equal(weeklyFlex.type, "flex");
+  assert.ok(!weeklyFlex.altText.includes("สีเสื้อ"), "weeklyFlex.altText must NOT contain 'สีเสื้อ'");
+  const weeklyJson = JSON.stringify(weeklyFlex.contents);
+  assert.ok(!weeklyJson.includes("สีเสื้อ"), "weeklyFlex must NOT contain 'สีเสื้อ'");
+  assert.ok(weeklyJson.includes(weeklyCaution.caution), "Expected weekly caution text in bubble");
+  assert.ok(weeklyJson.includes("ปิดรับการแจ้งเตือน"), "Expected 'ปิดรับการแจ้งเตือน' button in weekly Flex");
+  console.log("[verify:daily] 4. buildWeeklyCautionFlexMessage: PASS");
+
+  // 5. Test TELLER_ID_REGEX, DISCIPLINE_SLUG_REGEX, resolveTellerDisplay
   for (const slug of ["numerology", "astrology", "physiognomy"]) {
     assert.ok(DISCIPLINE_SLUG_REGEX.test(slug), `Expected '${slug}' to match DISCIPLINE_SLUG_REGEX`);
   }
@@ -199,7 +260,7 @@ async function main(): Promise<void> {
   assert.ok(seerDisplay.shortName.length > 0);
   assert.ok(seerDisplay.avatarPath.startsWith("/"));
 
-  console.log("[verify:daily] 3. TELLER_ID_REGEX, DISCIPLINE_SLUG_REGEX & resolveTellerDisplay: PASS");
+  console.log("[verify:daily] 5. TELLER_ID_REGEX, DISCIPLINE_SLUG_REGEX & resolveTellerDisplay: PASS");
   console.log("DAILY_AND_EXTENSIBILITY_TESTS_PASSED");
 }
 

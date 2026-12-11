@@ -766,6 +766,7 @@ async function processPostSessionInternal(
   const resolvedReadingType =
     row.reading_type?.trim() || tellerDisplay.discipline || "tarot";
   const isPalmWithoutAnalysis = resolvedReadingType === "palmistry";
+  const isCompanionSession = resolvedReadingType === "companion";
   const tellerLabel = tellerDisplay.name;
   const selfName = tellerDisplay.shortName;
 
@@ -774,14 +775,28 @@ async function processPostSessionInternal(
       ? transcript
           .slice(-30)
           .map((item) =>
-            `${item.role === "assistant" ? tellerLabel : "ลูกดวง"}: ${item.text}`
+            `${item.role === "assistant" ? tellerLabel : isCompanionSession ? "ผู้ฟัง" : "ลูกดวง"}: ${item.text}`
           )
           .join("\n")
       : "(ไม่มีข้อความสนทนา)";
 
   const todayBangkok = getBangkokDateIso();
   const prompt = (
-    isPalmWithoutAnalysis
+    isCompanionSession
+      ? [
+          `ช่วยสรุปบทสนทนาจาก "มุมพักใจ (${tellerLabel})" ในเชิงอ่อนโยนและเป็นกำลังใจ (ห้ามสรุปเชิงวินิจฉัยโรคหรือเก็บข้อมูลวิกฤตสุขภาพจิตตาม PDPA) (วันนี้ ${todayBangkok})`,
+          `บทสนทนา:\n${transcriptText}`,
+          "",
+          "ตอบเป็น JSON เท่านั้น ตามโครงสร้างนี้:",
+          JSON.stringify({
+            headline: "หัวข้อสั้นๆ เช่น 'พักใจเรื่องความเหนื่อยล้าจากการทำงาน'",
+            summary: `สรุปสิ่งที่ได้ระบายและคลี่คลายร่วมกัน 2-3 ประโยคด้วยน้ำเสียงอบอุ่นสไตล์${tellerLabel} (ไม่มีการดูดวง ไม่วินิจฉัยโรค)`,
+            caution: "",
+            advice: "ก้าวเล็กๆ ที่ช่วยดูแลใจตัวเอง 1-2 ประโยคที่ทำได้จริงและไม่กดดัน"
+          }),
+          "กติกา PDPA Sensitive-Data Guard: ห้ามวินิจฉัยโรค ห้ามเก็บอาการซึมเศร้า/วิกฤตสุขภาพจิต/การใช้ยา ลงใน headline, summary หรือ advice เด็ดขาด และห้ามพูดเรื่องการดูดวงหรือไพ่"
+        ]
+      : isPalmWithoutAnalysis
       ? [
           `ช่วยสรุปบทสนทนาจากสายเสียงห้องดูลายมือของ '${tellerLabel}' (ยังไม่ได้สแกนภาพฝ่ามือในรอบนี้) และสกัดข้อมูลสำคัญของลูกดวงเพื่อจำไว้ในครั้งถัดไป (วันนี้ ${todayBangkok})`,
           `ความจำเดิมของลูกดวง: ${JSON.stringify({
@@ -890,12 +905,14 @@ async function processPostSessionInternal(
   const summary =
     typeof parsed.summary === "string" && parsed.summary.trim().length > 0
       ? parsed.summary.trim()
-      : isPalmWithoutAnalysis
-        ? `${tellerLabel}บันทึกบทสนทนาในครั้งนี้ไว้เรียบร้อยแล้วนะคะ หากพร้อมสแกนดูลายมือสามารถกลับมาสแกนได้เสมอค่ะ`
-        : `${tellerLabel}บันทึกการเปิดไพ่และคำแนะนำในครั้งนี้ไว้เรียบร้อยแล้วนะคะ`;
+      : isCompanionSession
+        ? `${tellerLabel}บันทึกกำลังใจและเรื่องที่ได้คุยกันวันนี้ไว้เรียบร้อยแล้วนะคะ พักใจเมื่อไรแวะมาคุยได้เสมอค่ะ`
+        : isPalmWithoutAnalysis
+          ? `${tellerLabel}บันทึกบทสนทนาในครั้งนี้ไว้เรียบร้อยแล้วนะคะ หากพร้อมสแกนดูลายมือสามารถกลับมาสแกนได้เสมอค่ะ`
+          : `${tellerLabel}บันทึกการเปิดไพ่และคำแนะนำในครั้งนี้ไว้เรียบร้อยแล้วนะคะ`;
   void selfName;
   const caution =
-    typeof parsed.caution === "string" && parsed.caution.trim().length > 0
+    !isCompanionSession && typeof parsed.caution === "string" && parsed.caution.trim().length > 0
       ? parsed.caution.trim()
       : "";
   const advice =
@@ -920,7 +937,12 @@ async function processPostSessionInternal(
   );
 
   let memoryUpdated = false;
-  if (!row.memory_opt_out && parsed.memory_updates && typeof parsed.memory_updates === "object") {
+  if (
+    !isCompanionSession &&
+    !row.memory_opt_out &&
+    parsed.memory_updates &&
+    typeof parsed.memory_updates === "object"
+  ) {
     try {
       memoryUpdated = await mergeUserMemory(row.user_id, parsed.memory_updates);
     } catch (memErr) {
@@ -930,24 +952,30 @@ async function processPostSessionInternal(
       );
     }
   }
-  await incrementSessionsSinceCompaction(row.user_id).catch((err) => {
-    console.warn(
-      `[PostSession] Failed to increment compaction counter for ${row.user_id}:`,
-      err instanceof Error ? err.message : String(err)
-    );
-  });
+  if (!isCompanionSession) {
+    await incrementSessionsSinceCompaction(row.user_id).catch((err) => {
+      console.warn(
+        `[PostSession] Failed to increment compaction counter for ${row.user_id}:`,
+        err instanceof Error ? err.message : String(err)
+      );
+    });
+  }
 
   const flexMessage = buildSessionSummaryFlexMessage({
     sessionId,
     readingType: resolvedReadingType,
     headline,
-    spreadName: isPalmWithoutAnalysis ? "หัตถศาสตร์ · สนทนาเสียง" : spreadName,
+    spreadName: isCompanionSession
+      ? "บันทึกกำลังใจ & สิ่งที่ได้คลี่คลาย"
+      : isPalmWithoutAnalysis
+        ? "หัตถศาสตร์ · สนทนาเสียง"
+        : spreadName,
     summary,
     caution: caution || undefined,
     advice,
     tellerName: tellerLabel,
     tellerAvatarPath: tellerDisplay.avatarPath,
-    cards: isPalmWithoutAnalysis ? [] : cards,
+    cards: isPalmWithoutAnalysis || isCompanionSession ? [] : cards,
     liffUrl: env.PUBLIC_LIFF_URL,
     assetBaseUrl: env.PUBLIC_APP_URL
   });
@@ -963,7 +991,11 @@ async function processPostSessionInternal(
       sessionId,
       row.user_id,
       flexMessage,
-      isPalmWithoutAnalysis ? "palmistry-voice-only" : resolvedReadingType
+      isCompanionSession
+        ? "companion"
+        : isPalmWithoutAnalysis
+          ? "palmistry-voice-only"
+          : resolvedReadingType
     );
     lineSent = sendRes.lineSent;
     lineError = sendRes.lineError;
