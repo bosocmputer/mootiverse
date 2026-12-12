@@ -45,6 +45,7 @@ import {
 } from "../apps/api/src/services/tellers.js";
 import {
   detectOunjaiThemes,
+  formatAllOunjaiKbCompactForVoice,
   formatOunjaiKbForPrompt
 } from "../apps/api/src/services/ounjai-kb.js";
 
@@ -123,6 +124,7 @@ async function main(): Promise<void> {
   assert.equal(companionInLineFlex.sender?.name, "อุ่นใจ · มุมพักใจ");
   const compInLineStr = JSON.stringify(companionInLineFlex.contents);
   assert.ok(compInLineStr.includes("teller=ounjai"), "Expected voice call URI when already in LINE mode");
+  assert.equal(compInLineStr.includes('"style":"primary"'), false, "Voice CTA inside LINE-mode Flex should be secondary outlined");
   assert.equal(compInLineStr.includes("1323"), false, "Normal LINE-mode Flex must not include 1323");
   assert.equal(compInLineStr.includes("checkin.dmh.go.th"), false, "Normal LINE-mode Flex must not include DMH checkin");
   assert.ok(compInLineStr.includes("กลับโหมดดูดวง"), "Expected clickable return-to-fortune action in LINE-mode Flex");
@@ -589,7 +591,35 @@ async function main(): Promise<void> {
     exKbVoice.includes("ไม่ยอมแพ้กับตอนจบที่ยังค้างคา"),
     "Expected sharp reflective question in KB output"
   );
-  console.log("[verify:companion] 15. Ounjai KB 5 themes, Thai metaphors & reflective questions: PASS");
+
+  const allCompactEmpty = formatAllOunjaiKbCompactForVoice("");
+  for (const token of [
+    "หนังที่เราดูค้างไว้ตอนจบ",
+    "หมอกลงจัดบนถนน",
+    "ภูเขาน้ำแข็ง",
+    "เครื่องยนต์ร้อนจัด",
+    "วิทยุที่ใครเปิดทิ้งไว้",
+    "หลักภาษาใจคนไทย"
+  ]) {
+    assert.ok(
+      allCompactEmpty.includes(token),
+      `Expected ${token} in compact all-theme voice KB (cold start)`
+    );
+  }
+  const allCompactMatched = formatAllOunjaiKbCompactForVoice("ฝันถึงแฟนเก่า");
+  assert.ok(allCompactMatched.includes("[หมวดหลักตอนนี้]"), "Expected highlighted primary theme section");
+  for (const token of [
+    "หมอกลงจัดบนถนน",
+    "ภูเขาน้ำแข็ง",
+    "เครื่องยนต์ร้อนจัด",
+    "วิทยุที่ใครเปิดทิ้งไว้"
+  ]) {
+    assert.ok(
+      allCompactMatched.includes(token),
+      `Expected secondary compact theme ${token} alongside primary theme`
+    );
+  }
+  console.log("[verify:companion] 15. Ounjai KB 5 themes, compact all-theme voice KB & Thai metaphors: PASS");
 
   // 16. Migration 021 (Despina voice, 7-min segment, parent_session_id, v4 Thai prompt)
   const migration021Path = path.resolve(

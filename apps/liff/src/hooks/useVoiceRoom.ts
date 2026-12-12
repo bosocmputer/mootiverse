@@ -215,6 +215,7 @@ export interface VoiceConnectOptions {
   palmSessionId?: string;
   palmHeadline?: string;
   continueFromSessionId?: string;
+  topic?: string;
 }
 
 export function useVoiceRoom({
@@ -985,6 +986,7 @@ export function useVoiceRoom({
     const resolvedTellerId = opts?.fortuneTellerId ?? fortuneTellerId;
     const palmSessionId = opts?.palmSessionId?.trim() || undefined;
     const continueFromSessionId = opts?.continueFromSessionId?.trim() || undefined;
+    const resolvedTopic = opts?.topic?.trim() || initialTopic?.trim() || undefined;
     const palmCall = resolvedTellerId === "pan" || Boolean(palmSessionId);
     tellerRef.current = getFortuneTeller(resolvedTellerId);
     isPalmVoiceCallRef.current = palmCall;
@@ -1083,7 +1085,7 @@ export function useVoiceRoom({
           fortuneTellerId: resolvedTellerId,
           ...(palmSessionId ? { palmSessionId } : {}),
           ...(continueFromSessionId ? { continueFromSessionId } : {}),
-          ...(initialTopic ? { topic: initialTopic } : {})
+          ...(resolvedTopic ? { topic: resolvedTopic } : {})
         })
       });
 

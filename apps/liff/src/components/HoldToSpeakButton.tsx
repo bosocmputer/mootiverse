@@ -1,9 +1,10 @@
-import { Hand, Mic, Moon, PhoneOff, Radio, Sparkles, X } from "lucide-react";
+import { Hand, Mic, Moon, PhoneOff, Radio, SendHorizontal, Sparkles, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export interface HoldToSpeakButtonProps {
   disabled: boolean;
   disabledLabel?: string;
+  tapToTalk?: boolean;
   pttActive: boolean;
   micLevel: number;
   aiSpeaking: boolean;
@@ -29,6 +30,7 @@ function formatHoldSeconds(seconds: number): string {
 export function HoldToSpeakButton({
   disabled,
   disabledLabel = "เลือกไพ่บนสำรับก่อนนะ",
+  tapToTalk = false,
   pttActive,
   micLevel,
   aiSpeaking,
@@ -87,7 +89,7 @@ export function HoldToSpeakButton({
   );
 
   const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (disabled) return;
+    if (tapToTalk || disabled) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
     if (activePointerIdRef.current !== null) return;
 
@@ -108,6 +110,7 @@ export function HoldToSpeakButton({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (tapToTalk) return;
     if (activePointerIdRef.current !== e.pointerId) return;
     const dragUpPx = pressStartYRef.current - e.clientY;
     const nextCancel = dragUpPx >= SLIDE_CANCEL_THRESHOLD_PX;
@@ -118,6 +121,7 @@ export function HoldToSpeakButton({
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (tapToTalk) return;
     if (activePointerIdRef.current !== e.pointerId) return;
     try {
       if (e.currentTarget.hasPointerCapture(e.pointerId)) {
@@ -130,17 +134,19 @@ export function HoldToSpeakButton({
   };
 
   const handlePointerCancel = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (tapToTalk) return;
     if (activePointerIdRef.current !== e.pointerId) return;
     finishPress(true);
   };
 
   const handleLostPointerCapture = () => {
+    if (tapToTalk) return;
     if (activePointerIdRef.current === null) return;
     finishPress(false);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
-    if (disabled || e.repeat) return;
+    if (tapToTalk || disabled || e.repeat) return;
     if (e.code === "Space" || e.code === "Enter") {
       e.preventDefault();
       if (!keyHoldingRef.current) {
@@ -154,6 +160,7 @@ export function HoldToSpeakButton({
   };
 
   const handleKeyUp = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (tapToTalk) return;
     if (e.code === "Space" || e.code === "Enter") {
       if (!keyHoldingRef.current) return;
       e.preventDefault();
@@ -162,15 +169,35 @@ export function HoldToSpeakButton({
     }
   };
 
+  const handleTapToggle = () => {
+    if (!tapToTalk || disabled) return;
+    if (!pttActive) {
+      pressStartAtRef.current = Date.now();
+      slideCancelRef.current = false;
+      setWillCancel(false);
+      setHoldSeconds(0);
+      onHoldStart();
+    } else {
+      pressStartAtRef.current = 0;
+      onHoldEnd();
+    }
+  };
+
   const micLabel = disabled
     ? disabledLabel
-    : pttActive
-      ? willCancel
-        ? "ปล่อยเพื่อยกเลิก"
-        : "ปล่อยนิ้วเพื่อส่ง"
-      : aiSpeaking
-        ? "กดค้างเพื่อพูดแทรก"
-        : "กดค้างเพื่อพูด";
+    : tapToTalk
+      ? pttActive
+        ? "แตะเพื่อส่ง"
+        : aiSpeaking
+          ? "แตะเพื่อพูดแทรก"
+          : "แตะเพื่อเริ่มพูด"
+      : pttActive
+        ? willCancel
+          ? "ปล่อยเพื่อยกเลิก"
+          : "ปล่อยนิ้วเพื่อส่ง"
+        : aiSpeaking
+          ? "กดค้างเพื่อพูดแทรก"
+          : "กดค้างเพื่อพูด";
 
   return (
     <div className="relative">
@@ -196,7 +223,9 @@ export function HoldToSpeakButton({
                 <>
                   <Radio className="h-3.5 w-3.5 shrink-0 animate-pulse" />
                   <span className="tabular-nums">
-                    กำลังฟัง {formatHoldSeconds(holdSeconds)} · ลากขึ้นเพื่อยกเลิก
+                    {tapToTalk
+                      ? `กำลังฟัง ${formatHoldSeconds(holdSeconds)} · แตะปุ่มอีกครั้งเพื่อส่ง`
+                      : `กำลังฟัง ${formatHoldSeconds(holdSeconds)} · ลากขึ้นเพื่อยกเลิก`}
                   </span>
                 </>
               )
@@ -209,9 +238,24 @@ export function HoldToSpeakButton({
 
       {/* Locked-Height LingoPanda 3-Column Dock */}
       <div className="grid grid-cols-3 items-center gap-2">
-        {/* Left: Manual Card Draw Trigger */}
+        {/* Left: Cancel Recording (Tap-to-Talk) or Manual Card/Palm Trigger */}
         <div className="flex flex-col items-center justify-center gap-1">
-          {showCardButton && onOpenCards ? (
+          {tapToTalk && pttActive ? (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  pressStartAtRef.current = 0;
+                  onHoldEnd({ cancel: true });
+                }}
+                aria-label="ยกเลิกเสียงที่พูด"
+                className="flex h-11 w-11 items-center justify-center rounded-full border border-[#E07A85]/55 bg-[#27131D] text-[#E07A85] transition hover:border-[#E07A85]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+              <span className="text-[11px] font-medium text-[#E07A85]">ยกเลิก</span>
+            </>
+          ) : showCardButton && onOpenCards ? (
             <>
               <button
                 type="button"
@@ -253,6 +297,7 @@ export function HoldToSpeakButton({
               disabled={disabled}
               aria-label={micLabel}
               aria-pressed={pttActive}
+              onClick={tapToTalk ? handleTapToggle : undefined}
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
@@ -275,6 +320,8 @@ export function HoldToSpeakButton({
                 <Moon className="h-7 w-7" />
               ) : pttActive && willCancel ? (
                 <X className="h-7 w-7" />
+              ) : tapToTalk && pttActive ? (
+                <SendHorizontal className="h-7 w-7" />
               ) : (
                 <Mic className="h-7 w-7" />
               )}

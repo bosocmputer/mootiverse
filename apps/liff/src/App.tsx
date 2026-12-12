@@ -53,6 +53,12 @@ import {
 
 const LINE_OA_ID = "@277latva";
 const LINE_OA_ADD_URL = "https://line.me/R/ti/p/@277latva";
+const OUNJAI_TOPIC_CHIPS = [
+  "งาน / การเงิน",
+  "ความรัก / คนเก่า",
+  "ครอบครัว / คนใกล้ตัว",
+  "คิดมาก / หมดไฟ"
+] as const;
 
 interface LastDisciplineReading {
   sessionId: string;
@@ -217,6 +223,7 @@ export function App() {
   const [palmSessionActive, setPalmSessionActive] = useState(false);
   const [companionSessionActive, setCompanionSessionActive] = useState(false);
   const [enteringLineCompanion, setEnteringLineCompanion] = useState(false);
+  const [ounjaiSelectedTopic, setOunjaiSelectedTopic] = useState<string>("");
 
   const handleEnterLineCompanionChat = useCallback(async () => {
     if (liffEnv.isInClient && liffEnv.idToken) {
@@ -1395,7 +1402,7 @@ export function App() {
                           const parentId = room.lastEndedCanContinueFree
                             ? (room.lastEndedSessionId ?? undefined)
                             : undefined;
-                          if (room.lastEndedSessionId) {
+                          if (room.lastEndedSessionId && !parentId) {
                             void flushLineSummary(
                               room.lastEndedSessionId,
                               liffEnv.idToken,
@@ -1628,113 +1635,188 @@ export function App() {
                 )}
 
                 {/* Primary Action adapts symmetrically to activeTeller.discipline */}
-                <section className="space-y-2">
-                  {needsLineLogin ? (
-                    <div className="space-y-2">
+                {activeTeller.discipline === "companion" && !needsLineLogin ? (
+                  <>
+                    <section className="space-y-2">
                       <button
                         type="button"
-                        onClick={liffEnv.login}
-                        className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#6EC29C] py-3.5 text-sm font-semibold text-[#0B0712] transition hover:opacity-95"
+                        disabled={enteringLineCompanion}
+                        onClick={() => void handleEnterLineCompanionChat()}
+                        className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#6EC29C] py-3.5 text-sm font-semibold text-[#0B0712] shadow-[0_10px_28px_rgba(110,194,156,0.22)] transition hover:opacity-95 disabled:opacity-60"
                       >
-                        <LogIn className="h-4 w-4" /> เข้าสู่ระบบด้วย LINE
+                        <HeartHandshake className="h-4 w-4 shrink-0" />
+                        <span>
+                          {enteringLineCompanion
+                            ? "กำลังสลับไปห้องแชต LINE..."
+                            : "พิมพ์คุยกับอุ่นใจในแชต LINE (ฟรี · ส่วนตัว)"}
+                        </span>
                       </button>
-                      {!liffEnv.isInClient && (
-                        <a
-                          href={LINE_OA_ADD_URL}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="flex w-full items-center justify-center gap-1.5 rounded-2xl border border-[#2E2245] bg-[#140E20] py-2.5 text-xs font-medium text-[#6EC29C] transition hover:border-[#6EC29C]/60"
-                        >
-                          <span>หรือเปิดผ่าน LINE OA (@277latva) โดยตรง</span>
-                          <ExternalLink className="h-3.5 w-3.5" />
-                        </a>
-                      )}
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={!liffEnv.ready || Boolean(blockedReason)}
-                      onClick={() => void room.connect()}
-                      className={`flex w-full items-center justify-center gap-2 rounded-2xl py-3.5 text-sm font-semibold text-[#0B0712] transition disabled:cursor-not-allowed disabled:opacity-45 ${
-                        activeTeller.discipline === "companion"
-                          ? "bg-[#6EC29C] hover:opacity-95"
-                          : "bg-[#D4AF6A] hover:bg-[#ECD29E]"
-                      }`}
-                    >
-                      <Phone className="h-4 w-4" />
-                      {!meStatus
-                        ? activeTeller.discipline === "companion"
-                          ? "โทรคุยกับอุ่นใจ"
-                          : `โทรสนทนากับ${activeTeller.name}`
-                        : !meStatus.isBetaAllowed
-                          ? "รอแอดมินเปิดสิทธิ์"
-                          : meStatus.quota.exhausted
-                            ? "รอบโทรคุยวันนี้ครบแล้ว"
-                            : activeTeller.discipline === "companion"
-                              ? "โทรคุยกับอุ่นใจ"
-                              : `โทรสนทนากับ${activeTeller.name}`}
-                    </button>
-                  )}
+                      <p className="text-center text-xs text-[#B0A2C6]">
+                        พิมพ์เล่าได้ยาวๆ ในแชต LINE ไม่เสียรอบโทร · แยกชื่อและรูปอุ่นใจชัดเจน
+                      </p>
+                    </section>
 
-                  <p className="text-center text-xs text-[#B0A2C6]">
-                    {activeTeller.discipline === "palmistry"
-                      ? "ในสายให้กดปุ่มไมค์ค้างไว้ขณะพูด คุยเสร็จแล้วคำออยจะให้สแกนฝ่ามือกลางสายค่ะ"
-                      : activeTeller.discipline === "companion"
-                        ? "พื้นที่รับฟังและคู่คิด AI เบื้องต้น (ไม่ใช่แพทย์หรือนักจิตวิทยา)"
-                        : `ในสายให้กดปุ่มไมค์ค้างไว้ขณะพูด ปล่อยนิ้วเพื่อส่งให้${activeTeller.shortName}ฟังค่ะ`}
-                  </p>
-                </section>
-
-                {/* Secondary Silent Entry (Palmistry / Tarot / Companion) */}
-                <section className="border-t border-[#2E2245] pt-4">
-                  <button
-                    type="button"
-                    disabled={activeTeller.discipline === "companion" && enteringLineCompanion}
-                    onClick={() => {
-                      if (activeTeller.discipline === "palmistry") {
-                        setRoomMode("palm");
-                      } else if (activeTeller.discipline === "companion") {
-                        void handleEnterLineCompanionChat();
-                      } else {
-                        setRoomMode("text");
-                      }
-                    }}
-                    className={`flex w-full items-center justify-between gap-3 rounded-2xl border bg-[#140E20] px-4 py-3.5 text-left transition disabled:opacity-60 ${
-                      activeTeller.discipline === "companion"
-                        ? "border-[#6EC29C]/40 hover:border-[#6EC29C]/80"
-                        : "border-[#2E2245] hover:border-[#D4AF6A]/60"
-                    }`}
-                  >
-                    <div className="flex min-w-0 items-start gap-3">
-                      {activeTeller.discipline === "palmistry" ? (
-                        <Hand className="mt-0.5 h-4 w-4 shrink-0 text-[#ECD29E]" />
-                      ) : activeTeller.discipline === "companion" ? (
-                        <HeartHandshake className="mt-0.5 h-4 w-4 shrink-0 text-[#6EC29C]" />
-                      ) : (
-                        <BookOpen className="mt-0.5 h-4 w-4 shrink-0 text-[#ECD29E]" />
-                      )}
-                      <div className="min-w-0">
-                        <div className="text-sm font-semibold text-[#F5F0FA]">
-                          {activeTeller.discipline === "palmistry"
-                            ? "ดูลายมือแบบไม่โทร"
-                            : activeTeller.discipline === "companion"
-                              ? enteringLineCompanion
-                                ? "กำลังสลับไปห้องแชต LINE..."
-                                : "พิมพ์คุยกับอุ่นใจในแชต LINE (ไม่เสียรอบโทร)"
-                              : "เปิดไพ่แบบพิมพ์ถาม"}
-                        </div>
-                        <div className="mt-0.5 text-[11px] leading-snug text-[#B0A2C6]">
-                          {activeTeller.discipline === "palmistry"
-                            ? "สแกนฝ่ามือ & พิมพ์ถามคำออยต่อได้ 3 ครั้ง"
-                            : activeTeller.discipline === "companion"
-                              ? "พิมพ์เล่าได้ยาวๆ ในแชต LINE ไม่เสียรอบโทร · แยกชื่อและรูปอุ่นใจชัดเจน"
-                              : "เลือกไพ่ 1–10 ใบ อ่านคำทำนายละเอียดและถามต่อยอดได้"}
-                        </div>
+                    <section className="space-y-2.5 border-t border-[#2E2245] pt-4">
+                      <p className="text-left text-xs font-medium text-[#D9CFE8]">
+                        หรืออยากโทรคุยสดด้วยเสียง (แตะพูดสบายๆ 7 นาที · เลือกเรื่องที่อยากคุยได้)
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {OUNJAI_TOPIC_CHIPS.map((topic) => {
+                          const selected = ounjaiSelectedTopic === topic;
+                          return (
+                            <button
+                              key={topic}
+                              type="button"
+                              onClick={() =>
+                                setOunjaiSelectedTopic((curr) => (curr === topic ? "" : topic))
+                              }
+                              className={`rounded-full border px-3 py-1 text-[11px] font-medium transition ${
+                                selected
+                                  ? "border-[#6EC29C] bg-[#132B24] text-[#9EE3C4]"
+                                  : "border-[#2E2245] bg-[#140E20] text-[#D9CFE8] hover:border-[#6EC29C]/55"
+                              }`}
+                            >
+                              {topic}
+                            </button>
+                          );
+                        })}
                       </div>
-                    </div>
-                    <ChevronRight className="h-4 w-4 shrink-0 text-[#B0A2C6]" />
-                  </button>
-                </section>
+                      <button
+                        type="button"
+                        disabled={!liffEnv.ready || Boolean(blockedReason)}
+                        onClick={() =>
+                          void room.connect({
+                            fortuneTellerId: "ounjai",
+                            ...(ounjaiSelectedTopic ? { topic: ounjaiSelectedTopic } : {})
+                          })
+                        }
+                        className="flex w-full items-center justify-center gap-2 rounded-2xl border border-[#6EC29C]/60 bg-[#0E221D] py-3.5 text-sm font-semibold text-[#9EE3C4] transition hover:border-[#6EC29C] disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        <Phone className="h-4 w-4" />
+                        {!meStatus
+                          ? "โทรคุยสดกับอุ่นใจ (เสียงใส 7 นาที)"
+                          : !meStatus.isBetaAllowed
+                            ? "รอแอดมินเปิดสิทธิ์"
+                            : meStatus.quota.exhausted
+                              ? "รอบโทรคุยวันนี้ครบแล้ว (พิมพ์คุยใน LINE ได้ต่อค่ะ)"
+                              : "โทรคุยสดกับอุ่นใจ (เสียงใส 7 นาที)"}
+                      </button>
+                      <p className="text-center text-xs text-[#B0A2C6]">
+                        แตะปุ่มไมค์เพื่อเริ่มพูด แตะอีกครั้งเพื่อส่ง · เพื่อนรับฟังและคู่คิด AI เบื้องต้น (ไม่ใช่แพทย์หรือนักจิตวิทยา)
+                      </p>
+                    </section>
+                  </>
+                ) : (
+                  <>
+                    <section className="space-y-2">
+                      {needsLineLogin ? (
+                        <div className="space-y-2">
+                          <button
+                            type="button"
+                            onClick={liffEnv.login}
+                            className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#6EC29C] py-3.5 text-sm font-semibold text-[#0B0712] transition hover:opacity-95"
+                          >
+                            <LogIn className="h-4 w-4" /> เข้าสู่ระบบด้วย LINE
+                          </button>
+                          {!liffEnv.isInClient && (
+                            <a
+                              href={LINE_OA_ADD_URL}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="flex w-full items-center justify-center gap-1.5 rounded-2xl border border-[#2E2245] bg-[#140E20] py-2.5 text-xs font-medium text-[#6EC29C] transition hover:border-[#6EC29C]/60"
+                            >
+                              <span>หรือเปิดผ่าน LINE OA (@277latva) โดยตรง</span>
+                              <ExternalLink className="h-3.5 w-3.5" />
+                            </a>
+                          )}
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={!liffEnv.ready || Boolean(blockedReason)}
+                          onClick={() => void room.connect()}
+                          className={`flex w-full items-center justify-center gap-2 rounded-2xl py-3.5 text-sm font-semibold text-[#0B0712] transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                            activeTeller.discipline === "companion"
+                              ? "bg-[#6EC29C] hover:opacity-95"
+                              : "bg-[#D4AF6A] hover:bg-[#ECD29E]"
+                          }`}
+                        >
+                          <Phone className="h-4 w-4" />
+                          {!meStatus
+                            ? activeTeller.discipline === "companion"
+                              ? "โทรคุยกับอุ่นใจ"
+                              : `โทรสนทนากับ${activeTeller.name}`
+                            : !meStatus.isBetaAllowed
+                              ? "รอแอดมินเปิดสิทธิ์"
+                              : meStatus.quota.exhausted
+                                ? "รอบโทรคุยวันนี้ครบแล้ว"
+                                : activeTeller.discipline === "companion"
+                                  ? "โทรคุยกับอุ่นใจ"
+                                  : `โทรสนทนากับ${activeTeller.name}`}
+                        </button>
+                      )}
+
+                      <p className="text-center text-xs text-[#B0A2C6]">
+                        {activeTeller.discipline === "palmistry"
+                          ? "ในสายให้กดปุ่มไมค์ค้างไว้ขณะพูด คุยเสร็จแล้วคำออยจะให้สแกนฝ่ามือกลางสายค่ะ"
+                          : activeTeller.discipline === "companion"
+                            ? "พื้นที่รับฟังและคู่คิด AI เบื้องต้น (ไม่ใช่แพทย์หรือนักจิตวิทยา)"
+                            : `ในสายให้กดปุ่มไมค์ค้างไว้ขณะพูด ปล่อยนิ้วเพื่อส่งให้${activeTeller.shortName}ฟังค่ะ`}
+                      </p>
+                    </section>
+
+                    {/* Secondary Silent Entry (Palmistry / Tarot / Companion) */}
+                    <section className="border-t border-[#2E2245] pt-4">
+                      <button
+                        type="button"
+                        disabled={activeTeller.discipline === "companion" && enteringLineCompanion}
+                        onClick={() => {
+                          if (activeTeller.discipline === "palmistry") {
+                            setRoomMode("palm");
+                          } else if (activeTeller.discipline === "companion") {
+                            void handleEnterLineCompanionChat();
+                          } else {
+                            setRoomMode("text");
+                          }
+                        }}
+                        className={`flex w-full items-center justify-between gap-3 rounded-2xl border bg-[#140E20] px-4 py-3.5 text-left transition disabled:opacity-60 ${
+                          activeTeller.discipline === "companion"
+                            ? "border-[#6EC29C]/40 hover:border-[#6EC29C]/80"
+                            : "border-[#2E2245] hover:border-[#D4AF6A]/60"
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-start gap-3">
+                          {activeTeller.discipline === "palmistry" ? (
+                            <Hand className="mt-0.5 h-4 w-4 shrink-0 text-[#ECD29E]" />
+                          ) : activeTeller.discipline === "companion" ? (
+                            <HeartHandshake className="mt-0.5 h-4 w-4 shrink-0 text-[#6EC29C]" />
+                          ) : (
+                            <BookOpen className="mt-0.5 h-4 w-4 shrink-0 text-[#ECD29E]" />
+                          )}
+                          <div className="min-w-0">
+                            <div className="text-sm font-semibold text-[#F5F0FA]">
+                              {activeTeller.discipline === "palmistry"
+                                ? "ดูลายมือแบบไม่โทร"
+                                : activeTeller.discipline === "companion"
+                                  ? enteringLineCompanion
+                                    ? "กำลังสลับไปห้องแชต LINE..."
+                                    : "พิมพ์คุยกับอุ่นใจในแชต LINE (ไม่เสียรอบโทร)"
+                                  : "เปิดไพ่แบบพิมพ์ถาม"}
+                            </div>
+                            <div className="mt-0.5 text-[11px] leading-snug text-[#B0A2C6]">
+                              {activeTeller.discipline === "palmistry"
+                                ? "สแกนฝ่ามือ & พิมพ์ถามคำออยต่อได้ 3 ครั้ง"
+                                : activeTeller.discipline === "companion"
+                                  ? "พิมพ์เล่าได้ยาวๆ ในแชต LINE ไม่เสียรอบโทร · แยกชื่อและรูปอุ่นใจชัดเจน"
+                                  : "เลือกไพ่ 1–10 ใบ อ่านคำทำนายละเอียดและถามต่อยอดได้"}
+                            </div>
+                          </div>
+                        </div>
+                        <ChevronRight className="h-4 w-4 shrink-0 text-[#B0A2C6]" />
+                      </button>
+                    </section>
+                  </>
+                )}
 
                 {/* Post-Call Notice */}
                 {room.disconnectNotice && (
@@ -2012,7 +2094,7 @@ export function App() {
 
                     {renderCallDialogue(
                       activeTeller.discipline === "companion"
-                        ? "กดปุ่มไมค์ด้านล่างค้างไว้เพื่อเล่าให้อุ่นใจฟังได้เลยค่ะ"
+                        ? "แตะปุ่มไมค์ด้านล่าง 1 ครั้งเพื่อเล่าให้อุ่นใจฟัง แล้วแตะอีกครั้งเพื่อส่งค่ะ"
                         : `กดปุ่มไมค์ด้านล่างค้างไว้เพื่อพูดถาม${activeTeller.shortName}ได้เลยค่ะ`
                     )}
                   </div>
@@ -2039,6 +2121,7 @@ export function App() {
                 <HoldToSpeakButton
                   disabled={room.wrappingUp}
                   disabledLabel="กำลังรอสรุปปิดท้ายก่อนวางสาย..."
+                  tapToTalk={activeTeller.discipline === "companion"}
                   pttActive={room.pttActive}
                   micLevel={room.micLevel}
                   aiSpeaking={room.aiSpeaking}

@@ -3183,15 +3183,28 @@ export function buildCompanionInviteFlexMessage(
   if (alreadyInLineMode) {
     if (baseUrl) {
       footerContents.push({
-        type: "button",
-        style: "primary",
-        color: "#6EC29C",
-        height: "sm",
+        type: "box",
+        layout: "vertical",
+        backgroundColor: "#140E20",
+        borderColor: "#6EC29C",
+        borderWidth: "1px",
+        cornerRadius: "8px",
+        paddingAll: "10px",
         action: {
           type: "uri",
           label: "โทรคุยสดกับอุ่นใจ",
           uri: `${baseUrl}${sep}teller=ounjai${topicParam}`
-        }
+        },
+        contents: [
+          {
+            type: "text",
+            text: "โทรคุยสดกับอุ่นใจ (เสียงใส 7 นาที)",
+            size: "xs",
+            weight: "bold",
+            color: "#9EE3C4",
+            align: "center"
+          }
+        ]
       });
     }
   } else {

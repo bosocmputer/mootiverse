@@ -16,7 +16,7 @@ import {
 } from "./memory.js";
 import { processPostSession } from "./post-session.js";
 import type { StoredPalmAnalysis } from "./palmistry.js";
-import { formatOunjaiKbForPrompt } from "./ounjai-kb.js";
+import { formatAllOunjaiKbCompactForVoice } from "./ounjai-kb.js";
 import { formatPalmistryKbForPrompt } from "./palmistry-kb.js";
 import { recordUserActivity } from "./retention.js";
 import {
@@ -774,7 +774,7 @@ export async function startAuthenticatedVoiceSession(
       ]
         .filter(Boolean)
         .join("\n");
-      const kbGuidance = formatOunjaiKbForPrompt(kbSeed, "voice");
+      const kbGuidance = formatAllOunjaiKbCompactForVoice(kbSeed);
       if (systemInstruction.includes("{{ounjai_kb_guidance}}")) {
         systemInstruction = systemInstruction.replace(
           "{{ounjai_kb_guidance}}",

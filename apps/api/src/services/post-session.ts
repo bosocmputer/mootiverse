@@ -40,6 +40,7 @@ interface PalmAnalysisRow {
 interface PostSessionDbRow {
   id: string;
   user_id: string;
+  parent_session_id: string | null;
   fortune_teller_id: string | null;
   reading_type: string | null;
   palm_analysis: PalmAnalysisRow | null;
@@ -300,6 +301,17 @@ async function claimSummarySendSlot(sessionId: string): Promise<boolean> {
   return (claimRes.rowCount ?? 0) > 0;
 }
 
+async function hasContinuationChild(sessionId: string): Promise<boolean> {
+  const pool = getPool();
+  const res = await pool.query<{ exists_flag: boolean }>(
+    `select exists(
+       select 1 from public.sessions where parent_session_id = $1::uuid
+     ) as exists_flag`,
+    [sessionId]
+  );
+  return Boolean(res.rows[0]?.exists_flag);
+}
+
 async function releaseSummarySendSlot(sessionId: string): Promise<void> {
   const pool = getPool();
   await pool
@@ -355,6 +367,7 @@ export async function pushStoredSessionSummaryToLine(
     `select
        s.id::text as id,
        s.user_id,
+       s.parent_session_id::text as parent_session_id,
        s.fortune_teller_id,
        s.reading_type,
        s.palm_analysis,
@@ -380,6 +393,9 @@ export async function pushStoredSessionSummaryToLine(
   }
   if (row.summary_sent_at) {
     return { sent: false, alreadySent: true };
+  }
+  if (await hasContinuationChild(sessionId)) {
+    return { sent: false, reason: "superseded_by_continuation" };
   }
 
   if (
@@ -439,7 +455,7 @@ export async function pushStoredSessionSummaryToLine(
     const transcript = normalizeTranscript(row.transcript);
     const userTurns = transcript.filter((item) => item.role === "user").length;
 
-    if (cards.length === 0 && userTurns < 3) {
+    if (cards.length === 0 && userTurns < 3 && !row.parent_session_id) {
       return { sent: false, reason: "below_threshold" };
     }
 
@@ -577,6 +593,7 @@ async function processPostSessionInternal(
     `select
        s.id::text as id,
        s.user_id,
+       s.parent_session_id::text as parent_session_id,
        s.fortune_teller_id,
        s.reading_type,
        s.palm_analysis,
@@ -744,21 +761,6 @@ async function processPostSessionInternal(
   const transcript = normalizeTranscript(row.transcript);
   const { spreadName, cards } = normalizeDrawnCards(row.cards_drawn);
 
-  const assistantTurns = transcript.filter((item) => item.role === "assistant").length;
-  const userTurns = transcript.filter((item) => item.role === "user").length;
-  const hasMeaningfulSession =
-    cards.length > 0 ||
-    (assistantTurns > 0 && (row.duration_seconds === null || row.duration_seconds >= 15));
-
-  if (!hasMeaningfulSession) {
-    return { processed: false, reason: "empty_session" };
-  }
-
-  const apiKey = env.GEMINI_API_KEY.trim();
-  if (!apiKey) {
-    return { processed: false, reason: "missing_api_key" };
-  }
-
   const tellerDisplay = await resolveTellerDisplay(
     row.fortune_teller_id,
     row.reading_type
@@ -770,10 +772,42 @@ async function processPostSessionInternal(
   const tellerLabel = tellerDisplay.name;
   const selfName = tellerDisplay.shortName;
 
+  let effectiveTranscript = transcript;
+  if (isCompanionSession && row.parent_session_id) {
+    const parentRes = await pool.query<{ transcript: unknown }>(
+      `select transcript from public.sessions where id = $1::uuid`,
+      [row.parent_session_id]
+    );
+    const parentTranscript = normalizeTranscript(parentRes.rows[0]?.transcript);
+    if (parentTranscript.length > 0) {
+      effectiveTranscript = [...parentTranscript, ...transcript];
+    }
+  }
+
+  const assistantTurns = effectiveTranscript.filter(
+    (item) => item.role === "assistant"
+  ).length;
+  const userTurns = effectiveTranscript.filter((item) => item.role === "user").length;
+  const hasMeaningfulSession =
+    cards.length > 0 ||
+    (assistantTurns > 0 &&
+      (row.duration_seconds === null ||
+        row.duration_seconds >= 15 ||
+        Boolean(isCompanionSession && row.parent_session_id)));
+
+  if (!hasMeaningfulSession) {
+    return { processed: false, reason: "empty_session" };
+  }
+
+  const apiKey = env.GEMINI_API_KEY.trim();
+  if (!apiKey) {
+    return { processed: false, reason: "missing_api_key" };
+  }
+
   const transcriptText =
-    transcript.length > 0
-      ? transcript
-          .slice(-30)
+    effectiveTranscript.length > 0
+      ? effectiveTranscript
+          .slice(-45)
           .map((item) =>
             `${item.role === "assistant" ? tellerLabel : isCompanionSession ? "ผู้ฟัง" : "ลูกดวง"}: ${item.text}`
           )
@@ -982,8 +1016,11 @@ async function processPostSessionInternal(
     assetBaseUrl: env.PUBLIC_APP_URL
   });
 
+  const supersededByChild = await hasContinuationChild(sessionId);
   const shouldPushToLine =
-    !options.skipLinePush && (cards.length > 0 || userTurns >= 3);
+    !options.skipLinePush &&
+    !supersededByChild &&
+    (cards.length > 0 || userTurns >= 3);
 
   let lineSent = false;
   let lineError: string | undefined;
@@ -1082,6 +1119,9 @@ export async function sweepStaleSessions(
          and s.ended_at < now() - interval '3 minutes'
          and s.ended_at > now() - interval '2 hours'
          and (s.palm_analysis is not null or s.ai_summary is not null)
+         and not exists (
+           select 1 from public.sessions child where child.parent_session_id = s.id
+         )
        order by s.ended_at asc
        limit 10`
     );
