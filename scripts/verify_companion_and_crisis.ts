@@ -43,6 +43,7 @@ import {
   clearTellerRegistryCache,
   resolveTellerDisplay
 } from "../apps/api/src/services/tellers.js";
+import { buildSpecialSpreadContextBlock } from "../apps/api/src/services/text-tarot.js";
 import { looksAbruptlyCutOff } from "../apps/liff/src/hooks/useGeminiLive.js";
 import {
   detectOunjaiThemes,
@@ -724,6 +725,36 @@ async function main(): Promise<void> {
     );
   }
   console.log("[verify:companion] 17. looksAbruptlyCutOff detector (cutoffs vs complete Thai turns): PASS");
+
+  // 18. love_couple spread context preserves unknown vs explicit relationship status
+  const unknownStatusCtx = buildSpecialSpreadContextBlock({
+    spreadType: "love_couple",
+    specialContext: { partnerName: "เทียน" },
+    userNickname: "โบวี่",
+    selfName: "เซีย"
+  });
+  assert.ok(
+    unknownStatusCtx.includes("ห้ามเดาหรือเหมารวมว่าเป็นแฟนกันแล้ว"),
+    "Expected unknown love_couple status guard"
+  );
+  assert.ok(
+    unknownStatusCtx.includes("แยกบทบาทกันให้ชัด"),
+    "Expected explicit role separation rule in love_couple context"
+  );
+  const explicitStatusCtx = buildSpecialSpreadContextBlock({
+    spreadType: "love_couple",
+    specialContext: {
+      partnerName: "เทียน",
+      relationshipStatus: "คนคุย / ยังไม่คบ"
+    },
+    userNickname: "โบวี่",
+    selfName: "เซีย"
+  });
+  assert.ok(
+    explicitStatusCtx.includes("คนคุย / ยังไม่คบ"),
+    "Expected explicit love_couple relationshipStatus in context"
+  );
+  console.log("[verify:companion] 18. love_couple spread relationshipStatus guard & role separation: PASS");
 
   console.log("COMPANION_AND_CRISIS_TESTS_PASSED");
 }

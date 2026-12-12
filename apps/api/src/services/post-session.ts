@@ -1208,6 +1208,21 @@ export async function sweepStaleSessions(
          and not exists (
            select 1 from public.sessions child where child.parent_session_id = s.id
          )
+         and (
+           s.palm_analysis is not null
+           or s.parent_session_id is not null
+           or (
+             jsonb_typeof(s.cards_drawn) = 'object'
+             and jsonb_array_length(coalesce(s.cards_drawn->'cards', '[]'::jsonb)) > 0
+           )
+           or (
+             select count(*)
+             from jsonb_array_elements(
+               case when jsonb_typeof(s.transcript) = 'array' then s.transcript else '[]'::jsonb end
+             ) as el
+             where el->>'role' = 'user'
+           ) >= 3
+         )
        order by s.ended_at asc
        limit 10`
     );

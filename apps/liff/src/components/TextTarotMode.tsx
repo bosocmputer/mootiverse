@@ -157,6 +157,7 @@ export function TextTarotMode({
   const [spreadType, setSpreadType] = useState<SpreadType>("3_cards");
   const [partnerName, setPartnerName] = useState("");
   const [partnerBirthDate, setPartnerBirthDate] = useState("");
+  const [relationshipStatus, setRelationshipStatus] = useState("");
   const [forecastPeriod, setForecastPeriod] = useState<"monthly" | "yearly">("monthly");
   const [zodiacSign, setZodiacSign] = useState(
     () => userProfile?.astrology?.zodiacTh || "ราศีเมษ"
@@ -294,7 +295,8 @@ export function TextTarotMode({
         spreadType === "love_couple"
           ? {
               partnerName: partnerName.trim() || undefined,
-              partnerBirthDate: partnerBirthDate.trim() || undefined
+              partnerBirthDate: partnerBirthDate.trim() || undefined,
+              relationshipStatus: relationshipStatus.trim() || undefined
             }
           : spreadType === "zodiac_forecast"
             ? {
@@ -634,6 +636,39 @@ export function TextTarotMode({
                       className="mt-1 box-border w-full min-w-0 max-w-full appearance-none rounded-lg border border-[#2E2245] bg-[#0B0712] px-3 py-2 text-[15px] text-[#F5F0FA] focus:border-[#D4AF6A] focus:outline-none"
                     />
                   </label>
+                </div>
+                <div>
+                  <div className="mb-1.5 text-xs text-[#B0A2C6]">
+                    สถานะตอนนี้ (ไม่บังคับ)
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        "คนคุย / ยังไม่คบ",
+                        "คบกันอยู่",
+                        "แอบชอบ",
+                        "คนเก่า / กลับมาคุย"
+                      ] as const
+                    ).map((statusOption) => {
+                      const active = relationshipStatus === statusOption;
+                      return (
+                        <button
+                          key={statusOption}
+                          type="button"
+                          onClick={() =>
+                            setRelationshipStatus(active ? "" : statusOption)
+                          }
+                          className={`rounded-full border px-2.5 py-1 text-xs transition ${
+                            active
+                              ? "border-[#D4AF6A] bg-[#24193B] text-[#ECD29E]"
+                              : "border-[#2E2245] bg-[#0B0712] text-[#B0A2C6] hover:border-[#433263]"
+                          }`}
+                        >
+                          {statusOption}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
             )}

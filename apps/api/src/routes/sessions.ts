@@ -129,6 +129,7 @@ const textStartBodySchema = z.object({
     .object({
       partnerName: z.string().trim().max(40).optional(),
       partnerBirthDate: z.string().trim().max(20).optional(),
+      relationshipStatus: z.string().trim().max(40).optional(),
       forecastPeriod: z.enum(["monthly", "yearly"]).optional(),
       zodiacSign: z.string().trim().max(30).optional()
     })
