@@ -638,6 +638,40 @@ async function main(): Promise<void> {
       `Expected secondary compact theme ${token} alongside primary theme`
     );
   }
+
+  assert.deepEqual(
+    detectOunjaiThemes("รู้สึกว่าตัวเองเริ่มช้ากว่าเพื่อน เพื่อนไปไกลแล้ว"),
+    ["lost_identity"]
+  );
+  assert.deepEqual(
+    detectOunjaiThemes("เห็นชีวิตคนอื่นในโซเชียลแล้วรู้สึกตัวเองล้มเหลว สู้คนอื่นไม่ได้"),
+    ["night_rumination"]
+  );
+  const lateStartChatKb = formatOunjaiKbForPrompt(
+    "รู้สึกว่าตัวเองเริ่มช้ากว่าเพื่อน เพื่อนไปไกลแล้ว",
+    "chat"
+  );
+  assert.ok(
+    lateStartChatKb.includes("การเริ่มต้นช้ากว่าคนอื่นไม่ใช่ความล้มเหลว"),
+    "Expected late-start insight in chat KB"
+  );
+  assert.ok(
+    lateStartChatKb.includes("ออกดอกคนละฤดู"),
+    "Expected seasonal bloom metaphor in chat KB"
+  );
+  const socialCompChatKb = formatOunjaiKbForPrompt(
+    "เห็นชีวิตคนอื่นในโซเชียลแล้วรู้สึกตัวเองล้มเหลว",
+    "chat"
+  );
+  assert.ok(socialCompChatKb.includes("หลังบ้าน"), "Expected backstage metaphor in chat KB");
+  assert.ok(socialCompChatKb.includes("หน้าบ้าน"), "Expected frontstage metaphor in chat KB");
+
+  const socialCompVoiceKb = formatAllOunjaiKbCompactForVoice(
+    "เห็นชีวิตคนอื่นในโซเชียลแล้วรู้สึกตัวเองล้มเหลว"
+  );
+  assert.ok(socialCompVoiceKb.includes("[หมวดหลักตอนนี้]"), "Expected primary theme marker in voice KB");
+  assert.ok(socialCompVoiceKb.includes("หลังบ้าน"), "Expected backstage metaphor in primary voice KB");
+  assert.ok(socialCompVoiceKb.includes("เครื่องยนต์ร้อนจัด"), "Expected compact secondary theme in voice KB");
   console.log("[verify:companion] 15. Ounjai KB 5 themes, compact all-theme voice KB & Thai metaphors: PASS");
 
   // 16. Migration 021 (Despina voice, 7-min segment, parent_session_id, v4 Thai prompt)
