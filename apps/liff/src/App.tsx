@@ -1387,6 +1387,35 @@ export function App() {
 
                 {/* 3. Clear Bottom Exit Actions */}
                 <div className="space-y-2.5 pt-1">
+                  {activeTeller.discipline === "companion" &&
+                    (room.lastEndedCanContinueFree || !meStatus?.quota.exhausted) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const parentId = room.lastEndedCanContinueFree
+                            ? (room.lastEndedSessionId ?? undefined)
+                            : undefined;
+                          if (room.lastEndedSessionId) {
+                            void flushLineSummary(
+                              room.lastEndedSessionId,
+                              liffEnv.idToken,
+                              { keepalive: true }
+                            );
+                          }
+                          room.clearDisconnectNotice();
+                          void room.connect({
+                            fortuneTellerId: "ounjai",
+                            ...(parentId ? { continueFromSessionId: parentId } : {})
+                          });
+                        }}
+                        className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#6EC29C] py-3.5 text-sm font-semibold text-[#0B0712] transition hover:opacity-95"
+                      >
+                        <Phone className="h-4 w-4" />
+                        {room.lastEndedCanContinueFree
+                          ? "คุยเรื่องนี้ต่อ · เสียงใสใหม่ (ฟรีอีก 1 ช่วง)"
+                          : "คุยเรื่องนี้ต่อ · เสียงใสใหม่"}
+                      </button>
+                    )}
                   {liffEnv.isInClient && (
                     <button
                       type="button"
@@ -1401,7 +1430,11 @@ export function App() {
                         ]);
                         liffEnv.closeWindow();
                       }}
-                      className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#6EC29C] py-3.5 text-sm font-semibold text-[#0B0712] transition hover:opacity-95"
+                      className={
+                        activeTeller.discipline === "companion"
+                          ? "flex w-full items-center justify-center gap-2 rounded-2xl border border-[#6EC29C]/55 bg-[#0E221D] py-3.5 text-sm font-semibold text-[#9EE3C4] transition hover:border-[#6EC29C]"
+                          : "flex w-full items-center justify-center gap-2 rounded-2xl bg-[#6EC29C] py-3.5 text-sm font-semibold text-[#0B0712] transition hover:opacity-95"
+                      }
                     >
                       <MessageCircle className="h-4 w-4" />
                       กลับไปแชต LINE
@@ -1723,16 +1756,41 @@ export function App() {
                               เปิดไพ่แบบพิมพ์ถามต่อ
                             </button>
                           ) : activeTeller.discipline === "companion" ? (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                room.clearDisconnectNotice();
-                                void handleEnterLineCompanionChat();
-                              }}
-                              className="rounded-xl bg-[#6EC29C] px-3 py-1.5 text-[11px] font-semibold text-[#0B0712] transition hover:opacity-95"
-                            >
-                              พิมพ์คุยกับอุ่นใจต่อในแชต LINE
-                            </button>
+                            <>
+                              {(room.lastEndedCanContinueFree ||
+                                !meStatus?.quota.exhausted) && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const parentId = room.lastEndedCanContinueFree
+                                      ? (room.lastEndedSessionId ?? undefined)
+                                      : undefined;
+                                    room.clearDisconnectNotice();
+                                    void room.connect({
+                                      fortuneTellerId: "ounjai",
+                                      ...(parentId
+                                        ? { continueFromSessionId: parentId }
+                                        : {})
+                                    });
+                                  }}
+                                  className="rounded-xl bg-[#6EC29C] px-3 py-1.5 text-[11px] font-semibold text-[#0B0712] transition hover:opacity-95"
+                                >
+                                  {room.lastEndedCanContinueFree
+                                    ? "คุยเรื่องนี้ต่อ (ฟรีอีก 1 ช่วง)"
+                                    : "คุยเรื่องนี้ต่อ (เสียงใสใหม่)"}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  room.clearDisconnectNotice();
+                                  void handleEnterLineCompanionChat();
+                                }}
+                                className="rounded-xl border border-[#6EC29C]/50 bg-[#0E221D] px-3 py-1.5 text-[11px] font-semibold text-[#9EE3C4] transition hover:border-[#6EC29C]"
+                              >
+                                พิมพ์คุยกับอุ่นใจต่อในแชต LINE
+                              </button>
+                            </>
                           ) : (
                             <button
                               type="button"
@@ -2159,11 +2217,15 @@ export function App() {
             !textSessionActive &&
             !palmSessionActive &&
             !companionSessionActive &&
-            (!meStatus.user?.nickname?.trim() || !meStatus.user?.birth_date?.trim())
+            (activeTeller.discipline === "companion"
+              ? !meStatus.user?.nickname?.trim()
+              : !meStatus.user?.nickname?.trim() ||
+                !meStatus.user?.birth_date?.trim())
         )}
         idToken={liffEnv.idToken ?? ""}
         initialNickname={meStatus?.user?.nickname}
         initialBirthDate={meStatus?.user?.birth_date}
+        requireBirthDate={activeTeller.discipline !== "companion"}
         onCompleted={(updatedUser) => {
           setMeStatus((prev) => (prev ? { ...prev, user: updatedUser } : prev));
           refreshMeStatus();

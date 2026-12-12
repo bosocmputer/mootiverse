@@ -15,6 +15,7 @@ interface ProfileOnboardingModalProps {
   idToken: string;
   initialNickname?: string | null;
   initialBirthDate?: string | null;
+  requireBirthDate?: boolean;
   onCompleted: (user: ProfileUserPayload) => void;
 }
 
@@ -78,6 +79,7 @@ export function ProfileOnboardingModal({
   idToken,
   initialNickname,
   initialBirthDate,
+  requireBirthDate = true,
   onCompleted
 }: ProfileOnboardingModalProps) {
   const [nickname, setNickname] = useState("");
@@ -163,7 +165,9 @@ export function ProfileOnboardingModal({
 
   if (!open) return null;
 
-  const canSubmit = Boolean(nickname.trim().length > 0 && previewInfo && !saving);
+  const canSubmit = Boolean(
+    nickname.trim().length > 0 && (!requireBirthDate || previewInfo) && !saving
+  );
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -172,7 +176,7 @@ export function ProfileOnboardingModal({
       setError("กรุณาระบุชื่อเล่นที่อยากให้เรียกค่ะ");
       return;
     }
-    if (!previewInfo) {
+    if (requireBirthDate && !previewInfo) {
       setError("กรุณาเลือกวัน เดือน และปีเกิด (พ.ศ.) ให้ครบถ้วนค่ะ");
       return;
     }
@@ -180,16 +184,20 @@ export function ProfileOnboardingModal({
     setSaving(true);
     setError(null);
     try {
+      const payload: { nickname: string; birth_date?: string } = {
+        nickname: cleanName
+      };
+      if (requireBirthDate && previewInfo) {
+        payload.birth_date = previewInfo.iso;
+      }
+
       const res = await fetch("/api/sessions/profile", {
         method: "PATCH",
         headers: {
           Authorization: `Bearer ${idToken}`,
           "Content-Type": "application/json"
         },
-        body: JSON.stringify({
-          nickname: cleanName,
-          birth_date: previewInfo.iso
-        })
+        body: JSON.stringify(payload)
       });
 
       const body = (await res.json().catch(() => null)) as {
@@ -223,16 +231,24 @@ export function ProfileOnboardingModal({
         <div className="space-y-1.5 text-center">
           <div className="mx-auto inline-flex items-center gap-1.5 rounded-full border border-[#D4AF6A]/45 bg-[#1E1530] px-3 py-1 text-[11px] font-medium text-[#ECD29E]">
             <Sparkles className="h-3.5 w-3.5" />
-            <span>ตั้งค่าโปรไฟล์ครั้งแรก (Mootiverse)</span>
+            <span>
+              {requireBirthDate
+                ? "ตั้งค่าโปรไฟล์ครั้งแรก (Mootiverse)"
+                : "มุมพักใจ · อุ่นใจ (ไม่มีการดูดวง)"}
+            </span>
           </div>
           <h2
             id="profile-onboarding-title"
             className="font-display text-lg font-semibold text-[#F5F0FA]"
           >
-            กรอกชื่อเล่นและวันเดือนปีเกิด
+            {requireBirthDate
+              ? "กรอกชื่อเล่นและวันเดือนปีเกิด"
+              : "ตั้งชื่อเล่นที่อยากให้อุ่นใจเรียก"}
           </h2>
           <p className="text-xs leading-relaxed text-[#B0A2C6]">
-            กรอกครั้งเดียว เพื่อให้หมอดูและอุ่นใจเรียกชื่อคุณถูก พร้อมคำนวณช่วงอายุบนเส้นลายมือและดวงประจำวันได้แม่นยำขึ้นค่ะ
+            {requireBirthDate
+              ? "กรอกครั้งเดียว เพื่อให้หมอดูและอุ่นใจเรียกชื่อคุณถูก พร้อมคำนวณช่วงอายุบนเส้นลายมือและดวงประจำวันได้แม่นยำขึ้นค่ะ"
+              : "กรอกแค่ชื่อเล่นครั้งเดียว เพื่อให้อุ่นใจเรียกคุณอย่างเป็นกันเองค่ะ (ไม่มีการถามวันเกิดหรือดูดวง)"}
           </p>
         </div>
 
@@ -243,7 +259,9 @@ export function ProfileOnboardingModal({
             className="flex items-center gap-1.5 text-xs font-medium text-[#ECD29E]"
           >
             <User className="h-3.5 w-3.5" />
-            <span>ชื่อเล่น (ให้หมอดูเรียกคุณว่า)</span>
+            <span>
+              {requireBirthDate ? "ชื่อเล่น (ให้หมอดูเรียกคุณว่า)" : "ชื่อเล่นที่อยากให้อุ่นใจเรียก"}
+            </span>
           </label>
           <input
             id="onboarding-nickname"
@@ -256,59 +274,61 @@ export function ProfileOnboardingModal({
           />
         </div>
 
-        {/* Thai Buddhist Era Birth Date (3 Dropdowns) */}
-        <div className="space-y-1.5">
-          <span className="flex items-center gap-1.5 text-xs font-medium text-[#ECD29E]">
-            <Calendar className="h-3.5 w-3.5" />
-            <span>วัน / เดือน / ปีเกิด (พ.ศ.)</span>
-          </span>
-          <div className="grid grid-cols-12 gap-2">
-            <select
-              aria-label="วันเกิด"
-              value={birthDay}
-              onChange={(e) => setBirthDay(e.target.value)}
-              className="col-span-3 rounded-xl border border-[#433263] bg-[#0B0712] px-2.5 py-2.5 text-sm text-[#F5F0FA] focus:border-[#D4AF6A] focus:outline-none"
-            >
-              <option value="">วัน</option>
-              {Array.from({ length: maxDay }, (_, idx) => idx + 1).map((d) => (
-                <option key={d} value={String(d)}>
-                  {d}
-                </option>
-              ))}
-            </select>
+        {/* Thai Buddhist Era Birth Date (only required for Palmistry / Tarot astrology) */}
+        {requireBirthDate && (
+          <div className="space-y-1.5">
+            <span className="flex items-center gap-1.5 text-xs font-medium text-[#ECD29E]">
+              <Calendar className="h-3.5 w-3.5" />
+              <span>วัน / เดือน / ปีเกิด (พ.ศ.)</span>
+            </span>
+            <div className="grid grid-cols-12 gap-2">
+              <select
+                aria-label="วันเกิด"
+                value={birthDay}
+                onChange={(e) => setBirthDay(e.target.value)}
+                className="col-span-3 rounded-xl border border-[#433263] bg-[#0B0712] px-2.5 py-2.5 text-sm text-[#F5F0FA] focus:border-[#D4AF6A] focus:outline-none"
+              >
+                <option value="">วัน</option>
+                {Array.from({ length: maxDay }, (_, idx) => idx + 1).map((d) => (
+                  <option key={d} value={String(d)}>
+                    {d}
+                  </option>
+                ))}
+              </select>
 
-            <select
-              aria-label="เดือนเกิด"
-              value={birthMonth}
-              onChange={(e) => setBirthMonth(e.target.value)}
-              className="col-span-5 rounded-xl border border-[#433263] bg-[#0B0712] px-2.5 py-2.5 text-sm text-[#F5F0FA] focus:border-[#D4AF6A] focus:outline-none"
-            >
-              <option value="">เดือน</option>
-              {THAI_MONTHS.map((label, idx) => (
-                <option key={label} value={String(idx + 1)}>
-                  {label}
-                </option>
-              ))}
-            </select>
+              <select
+                aria-label="เดือนเกิด"
+                value={birthMonth}
+                onChange={(e) => setBirthMonth(e.target.value)}
+                className="col-span-5 rounded-xl border border-[#433263] bg-[#0B0712] px-2.5 py-2.5 text-sm text-[#F5F0FA] focus:border-[#D4AF6A] focus:outline-none"
+              >
+                <option value="">เดือน</option>
+                {THAI_MONTHS.map((label, idx) => (
+                  <option key={label} value={String(idx + 1)}>
+                    {label}
+                  </option>
+                ))}
+              </select>
 
-            <select
-              aria-label="ปี พ.ศ. เกิด"
-              value={birthYearBe}
-              onChange={(e) => setBirthYearBe(e.target.value)}
-              className="col-span-4 rounded-xl border border-[#433263] bg-[#0B0712] px-2.5 py-2.5 text-sm text-[#F5F0FA] focus:border-[#D4AF6A] focus:outline-none"
-            >
-              <option value="">ปี พ.ศ.</option>
-              {yearOptionsBe.map((be) => (
-                <option key={be} value={String(be)}>
-                  {be}
-                </option>
-              ))}
-            </select>
+              <select
+                aria-label="ปี พ.ศ. เกิด"
+                value={birthYearBe}
+                onChange={(e) => setBirthYearBe(e.target.value)}
+                className="col-span-4 rounded-xl border border-[#433263] bg-[#0B0712] px-2.5 py-2.5 text-sm text-[#F5F0FA] focus:border-[#D4AF6A] focus:outline-none"
+              >
+                <option value="">ปี พ.ศ.</option>
+                {yearOptionsBe.map((be) => (
+                  <option key={be} value={String(be)}>
+                    {be}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Live Astrology & Age Preview */}
-        {previewInfo && (
+        {requireBirthDate && previewInfo && (
           <div className="rounded-xl border border-[#433263] bg-[#1E1530]/80 px-3.5 py-2 text-center text-xs text-[#ECD29E]">
             {previewInfo.weekdayTh} · {previewInfo.zodiacTh}
             {previewInfo.age !== null ? ` · อายุ ${previewInfo.age} ปี` : ""}
@@ -332,14 +352,20 @@ export function ProfileOnboardingModal({
               <span>กำลังบันทึกข้อมูล...</span>
             </>
           ) : (
-            <span>บันทึกข้อมูลและเริ่มดูดวง</span>
+            <span>
+              {requireBirthDate
+                ? "บันทึกข้อมูลและเริ่มดูดวง"
+                : "บันทึกชื่อเล่นและเข้ามุมพักใจ"}
+            </span>
           )}
         </button>
 
         <div className="flex items-start gap-2 rounded-xl border border-[#6EC29C]/25 bg-[#111C18]/70 px-3 py-2 text-[11px] leading-relaxed text-[#D9CFE8]">
           <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#6EC29C]" />
           <span>
-            ข้อมูลใช้คำนวณช่วงอายุและดวงชะตาเพื่อความแม่นยำเท่านั้น สามารถแก้ไขหรือลบได้ตลอดเวลาในหน้าสมุดบันทึกดวง
+            {requireBirthDate
+              ? "ข้อมูลใช้คำนวณช่วงอายุและดวงชะตาเพื่อความแม่นยำเท่านั้น สามารถแก้ไขหรือลบได้ตลอดเวลาในหน้าสมุดบันทึกดวง"
+              : "เก็บเฉพาะชื่อเล่นเพื่อใช้เรียกขานอย่างเป็นส่วนตัว สามารถแก้ไขหรือลบได้ตลอดเวลาในหน้าสมุดบันทึก"}
           </span>
         </div>
       </form>

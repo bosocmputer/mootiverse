@@ -36,6 +36,9 @@ const updateSettingsSchema = z
     gemini_voice: z
       .enum(["Sulafat", "Despina", "Vindemiatrix", "Kore", "Leda", "Aoede"])
       .optional(),
+    companion_voice: z
+      .enum(["Sulafat", "Despina", "Vindemiatrix", "Kore", "Leda", "Aoede"])
+      .optional(),
     enable_affective_dialog: z.boolean().optional(),
     enable_daily_horoscope_push: z.boolean().optional(),
     enable_followup_push: z.boolean().optional(),

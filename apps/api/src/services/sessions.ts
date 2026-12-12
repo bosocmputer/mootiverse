@@ -16,6 +16,7 @@ import {
 } from "./memory.js";
 import { processPostSession } from "./post-session.js";
 import type { StoredPalmAnalysis } from "./palmistry.js";
+import { formatOunjaiKbForPrompt } from "./ounjai-kb.js";
 import { formatPalmistryKbForPrompt } from "./palmistry-kb.js";
 import { recordUserActivity } from "./retention.js";
 import {
@@ -176,6 +177,7 @@ export async function getDailySessionCount(lineUserId: string): Promise<number> 
      from public.sessions s
      join public.users u on u.line_user_id = s.user_id
      where s.user_id = $1
+       and s.parent_session_id is null
        and s.created_at >= greatest(
          (date_trunc('day', now() at time zone 'Asia/Bangkok') at time zone 'Asia/Bangkok'),
          coalesce(u.quota_reset_at, '-infinity'::timestamptz)
@@ -306,12 +308,124 @@ function formatPalmAnalysisForVoice(analysis: StoredPalmAnalysis): string {
     .join("\n");
 }
 
+export interface CompanionContinuityContext {
+  id: string;
+  aiSummary: string | null;
+  recentTurnsText: string;
+  headlineSnippet: string | null;
+  minutesAgo: number;
+  parentSessionId: string | null;
+  hasChildContinuation: boolean;
+}
+
+export async function getLatestCompanionSessionContext(
+  lineUserId: string,
+  explicitSessionId?: string
+): Promise<CompanionContinuityContext | null> {
+  const pool = getPool();
+  const cleanExplicit = explicitSessionId?.trim() || null;
+  const res = await pool.query<{
+    id: string;
+    ai_summary: string | null;
+    transcript: unknown;
+    parent_session_id: string | null;
+    created_at: string;
+    minutes_ago: number;
+    has_child: boolean;
+  }>(
+    cleanExplicit
+      ? `select
+           s.id::text as id,
+           s.ai_summary,
+           s.transcript,
+           s.parent_session_id::text as parent_session_id,
+           s.created_at::text as created_at,
+           greatest(0, round(extract(epoch from (now() - s.ended_at)) / 60.0))::int as minutes_ago,
+           exists (
+             select 1 from public.sessions child
+             where child.parent_session_id = s.id
+           ) as has_child
+         from public.sessions s
+         where s.id = $1::uuid
+           and s.user_id = $2
+           and s.reading_type = 'companion'
+           and s.status in ('completed', 'timeout')`
+      : `select
+           s.id::text as id,
+           s.ai_summary,
+           s.transcript,
+           s.parent_session_id::text as parent_session_id,
+           s.created_at::text as created_at,
+           greatest(0, round(extract(epoch from (now() - coalesce(s.ended_at, s.created_at))) / 60.0))::int as minutes_ago,
+           exists (
+             select 1 from public.sessions child
+             where child.parent_session_id = s.id
+           ) as has_child
+         from public.sessions s
+         where s.user_id = $1
+           and s.reading_type = 'companion'
+           and s.status in ('completed', 'timeout')
+           and (
+             s.ai_summary is not null
+             or jsonb_array_length(coalesce(s.transcript, '[]'::jsonb)) > 0
+           )
+         order by s.created_at desc
+         limit 1`,
+    cleanExplicit ? [cleanExplicit, lineUserId] : [lineUserId]
+  );
+
+  const row = res.rows[0];
+  if (!row) return null;
+
+  const turns = Array.isArray(row.transcript)
+    ? row.transcript
+        .filter((item): item is { role?: string; text?: string } =>
+          Boolean(item && typeof item === "object")
+        )
+        .map((item) => {
+          const text = typeof item.text === "string" ? item.text.trim() : "";
+          const roleLabel = item.role === "assistant" ? "อุ่นใจ" : "ผู้ใช้";
+          return text ? `${roleLabel}: ${text}` : "";
+        })
+        .filter(Boolean)
+        .slice(-8)
+    : [];
+
+  let recentTurnsText = turns.join("\n");
+  if (recentTurnsText.length > 1200) {
+    recentTurnsText = recentTurnsText.slice(-1200);
+  }
+
+  let headlineSnippet: string | null = null;
+  if (row.ai_summary) {
+    const firstLine = row.ai_summary
+      .split(/\r?\n/)
+      .map((l) => l.replace(/^หัวข้อ:\s*/u, "").trim())
+      .find((l) => l.length > 0 && !l.startsWith("สิ่งที่ควรระวัง"));
+    if (firstLine) {
+      headlineSnippet = firstLine.slice(0, 72);
+    }
+  }
+
+  return {
+    id: row.id,
+    aiSummary: row.ai_summary,
+    recentTurnsText,
+    headlineSnippet,
+    minutesAgo: Number.isFinite(row.minutes_ago) ? row.minutes_ago : 9999,
+    parentSessionId: row.parent_session_id,
+    hasChildContinuation: Boolean(row.has_child)
+  };
+}
+
 function buildPersonalizedGreetingDirective(
   user: UserRecord,
   selfName: string,
   hasCompletedPalmScan: boolean,
   isPalmVoiceMode = false,
-  isCompanionMode = false
+  isCompanionMode = false,
+  companionContinuity: CompanionContinuityContext | null = null,
+  isFreeContinuation = false
 ): string {
   const hook =
     !hasCompletedPalmScan && !isCompanionMode ? buildMemoryOpeningHook(user) : null;
@@ -320,6 +434,27 @@ function buildPersonalizedGreetingDirective(
     : "";
 
   if (isCompanionMode) {
+    const nickPart = user.nickname ? `คุณ${user.nickname}` : "คุณ";
+    const topicHint = companionContinuity?.headlineSnippet
+      ? `เรื่อง "${companionContinuity.headlineSnippet}"`
+      : "เรื่องที่เราเพิ่งคุยค้างกันไว้";
+
+    if (
+      isFreeContinuation ||
+      (companionContinuity &&
+        companionContinuity.minutesAgo <= 30 &&
+        (companionContinuity.recentTurnsText.length > 0 ||
+          Boolean(companionContinuity.aiSummary)))
+    ) {
+      return `ผู้ฟัง (${nickPart}) กดกลับมาคุยต่อในมุมพักใจทันทีหลังจบสายเมื่อสักครู่ ให้ทักทายอย่างอบอุ่นและต่อบททันทีว่า "กลับมาคุยกันต่อนะคะ${nickPart} จาก${topicHint}เมื่อกี้ อยากเล่าต่อจากตรงไหน หรือมีมุมไหนที่อยากคิดด้วยกันเพิ่มไหมคะ" (ห้ามถามซ้ำเหมือนเพิ่งรู้จักกัน ห้ามชวนดูดวง และห้ามถามวันเดือนปีเกิด)`;
+    }
+    if (
+      companionContinuity &&
+      companionContinuity.minutesAgo <= 48 * 60 &&
+      Boolean(companionContinuity.headlineSnippet)
+    ) {
+      return `ผู้ฟัง (${nickPart}) กลับมาในมุมพักใจอีกครั้งภายใน 48 ชม. ให้ทักเช็กอินเบาๆ ว่า "สวัสดีค่ะ${nickPart} เรื่อง${companionContinuity.headlineSnippet}ที่คุยกันไว้เป็นยังไงบ้างคะ วันนี้อยากคุยต่อเรื่องเดิม หรือมีเรื่องใหม่ที่อยู่ในใจคะ" (ให้สิทธิ์ผู้พูดเลือกเปลี่ยนเรื่องได้อย่างสบายใจ ห้ามชวนดูดวง)`;
+    }
     if (user.nickname) {
       return `ผู้ฟังชื่อ "${user.nickname}" เข้ามาในมุมพักใจเพื่อพูดคุยระบายความรู้สึก ให้ทักทาย "สวัสดีค่ะคุณ${user.nickname} ${selfName}รับฟังอยู่ตรงนี้นะคะ วันนี้มีเรื่องอะไรที่อยากเล่าหรือพักใจให้เบาสบายขึ้นบ้างคะ" อย่างอบอุ่นและนุ่มนวล (ห้ามชวนดูดวงและห้ามถามวันเดือนปีเกิด)`;
     }
@@ -360,10 +495,13 @@ export async function startAuthenticatedVoiceSession(
     topic?: string;
     fortuneTellerId?: string;
     palmSessionId?: string;
+    continueFromSessionId?: string;
   }
 ): Promise<
   VoiceSessionPayload & {
     sessionId: string;
+    canContinueFree: boolean;
+    isContinuation: boolean;
     spreads: Record<SpreadType, SpreadDefinition>;
   }
 > {
@@ -479,6 +617,8 @@ export async function startAuthenticatedVoiceSession(
       return {
         sessionId: palmSessionId,
         ...tokenPayload,
+        canContinueFree: false,
+        isContinuation: false,
         spreads: getTarotSpreads()
       };
     } catch (err) {
@@ -529,19 +669,44 @@ export async function startAuthenticatedVoiceSession(
 
   await closeDanglingActiveSessionsForUser(lineUserId);
 
-  const [settings, dailySessions, globalSessions, persona, recentChats, recentSessions, lastReadings] =
-    await Promise.all([
-      getAppSettings(),
-      getDailySessionCount(lineUserId),
-      getGlobalDailySessionCount(),
-      getFortuneTellerPrompts(tellerId),
-      getRecentChatLogs(lineUserId, 12, isCompanionMode ? "ounjai" : "default"),
-      getRecentSessionSummaries(lineUserId, 2, {
-        mode: isCompanionMode ? "companion" : "fortune"
-      }),
-      getLatestReadingsByDiscipline(lineUserId).catch(() => null)
-    ]);
-  if (dailySessions >= settings.daily_session_limit) {
+  const [
+    settings,
+    dailySessions,
+    globalSessions,
+    persona,
+    recentChats,
+    recentSessions,
+    lastReadings,
+    companionContinuity
+  ] = await Promise.all([
+    getAppSettings(),
+    getDailySessionCount(lineUserId),
+    getGlobalDailySessionCount(),
+    getFortuneTellerPrompts(tellerId),
+    getRecentChatLogs(lineUserId, 12, isCompanionMode ? "ounjai" : "default"),
+    getRecentSessionSummaries(lineUserId, 2, {
+      mode: isCompanionMode ? "companion" : "fortune"
+    }),
+    getLatestReadingsByDiscipline(lineUserId).catch(() => null),
+    isCompanionMode
+      ? getLatestCompanionSessionContext(
+          lineUserId,
+          params.continueFromSessionId
+        ).catch(() => null)
+      : Promise.resolve(null)
+  ]);
+
+  const isFreeContinuation = Boolean(
+    isCompanionMode &&
+      params.continueFromSessionId &&
+      companionContinuity &&
+      companionContinuity.id === params.continueFromSessionId &&
+      companionContinuity.minutesAgo <= 15 &&
+      companionContinuity.parentSessionId === null &&
+      !companionContinuity.hasChildContinuation
+  );
+
+  if (!isFreeContinuation && dailySessions >= settings.daily_session_limit) {
     throw new SessionQuotaError(
       isCompanionMode
         ? `รอบโทรคุยเสียงวันนี้ครบ ${settings.daily_session_limit} รอบแล้วนะคะ แต่คุณยังพิมพ์คุยกับอุ่นใจในแชต LINE ได้ฟรีต่อเลยค่ะ`
@@ -560,10 +725,15 @@ export async function startAuthenticatedVoiceSession(
 
   try {
     const insertRes = await pool.query<{ id: string }>(
-      `insert into public.sessions (user_id, fortune_teller_id, reading_type, status)
-       values ($1, $2, $3, 'active')
+      `insert into public.sessions (user_id, fortune_teller_id, reading_type, status, parent_session_id)
+       values ($1, $2, $3, 'active', $4)
        returning id`,
-      [lineUserId, tellerId, initialReadingType]
+      [
+        lineUserId,
+        tellerId,
+        initialReadingType,
+        isFreeContinuation ? companionContinuity!.id : null
+      ]
     );
     const createdId = insertRes.rows[0]?.id;
     if (!createdId) {
@@ -596,12 +766,38 @@ export async function startAuthenticatedVoiceSession(
     } else if (enableTarotTool) {
       systemInstruction += `\n\n[กติกาการพยากรณ์ตามศาสตร์จริง (ทายตรง ไม่โลกสวย ไม่ปลอบแบบ AI)]\n- ยึดหัวข้อและคำถามใหม่ที่ลูกดวงถามในสายนี้เป็นหลักเสมอ ห้ามนำคำทำนายหรือคำเตือนจากรอบเก่ามาพูดซ้ำถ้าลูกดวงเปลี่ยนเรื่อง\n- จังหวะและสำนวนการพูด: พูดด้วยจังหวะสนทนาธรรมชาติ กระชับ ลื่นไหล (~25–35 วินาทีสำหรับการอ่านไพ่ 3 ใบ และ ~10–15 วินาทีต่อคำถามต่อยอด ห้ามพูดยืดเยื้อหรือเนิบช้าเกินไป) แปลงความหมายไพ่เป็นภาษาพูดไทยสมัยใหม่ ห้ามอ่านก๊อปคำภาษาเขียนจากตำราหรือใช้คำแข็งอย่าง "บ่งบอกถึงเกณฑ์", "บ่งชี้ว่า", "อย่างไรรึคะ"\n- เมื่อได้คำถามชัดเจนแล้ว ให้พูดนำสั้นๆ 1 ประโยค (เช่น "ได้เลยค่ะ เดี๋ยวเซียเปิดสำรับให้ตั้งจิตเลือกนะคะ") แล้วเรียก tool \`trigger_card_draw\` ทันที ห้ามถามย้อนว่า "ต้องการดูแบบเจาะจงหรือภาพรวมคะ" ก่อนเรียกเปิดไพ่เด็ดขาด\n- อ่านและฟันธงตรงตามหน้าไพ่จริง หากเปิดได้ไพ่เคราะห์ ไพ่เตือนแรง หรือไพ่กลับหัว (เช่น หอคอย/The Tower, 10 ดาบ, 3 ดาบ, 5 เหรียญ, ปีศาจ, รถม้ากลับหัว) ต้องทักเรื่องร้ายหรือความเสี่ยงอย่างตรงไปตรงมาตามตำราจริง เช่น เกณฑ์อุบัติเหตุจากการเดินทาง/ขับขี่/ของมีคม เกณฑ์เสียทรัพย์ก้อนใหญ่/ถูกเอาเปรียบ เหตุพลิกผันกะทันหัน ปากเสียงแตกหัก หรือความล้าสะสม ห้ามกลบเกลื่อนหรือบิดไพ่ร้ายให้เป็นคำปลอบใจสวยหรูแบบ AI พร้อมแนะวิธีป้องกันและแก้เคล็ดแบบไทยที่ใช้ได้จริง\n- หลังลูกดวงเปิดไพ่แล้ว ให้อ่านผสานข้อมูลใน [พลังรวมทั้งกระดาน] (ดุลธาตุ สัดส่วนไพ่ใหญ่/บุคคล/กลับหัว และจังหวะเวลา) อย่างเป็นธรรมชาติสไตล์อาจารย์อ่านไพ่ ห้ามท่องตัวเลขดิบแบบหุ่นยนต์\n- ห้ามเรียก tool \`end_reading_session\` เมื่อลูกดวงแค่ถามเช็กจังหวะ เช่น "จบหรือยัง", "จบเนี่ย", "พูดต่อเลย", "ยังมีต่อไหม" ให้เรียกเฉพาะตอนลูกดวงบอกลาชัดเจน ("ขอบคุณ วางสายเลย", "พอแล้ว") หรือระบบแจ้งเหลือเวลา 1 นาทีสุดท้ายเท่านั้น\n- เส้นแดงที่ไม่ข้ามเด็ดขาด: ห้ามฟันธงเรื่องความตาย/ถึงฆาต และห้ามวินิจฉัยโรคหรือแนะนำยา`;
     } else if (isCompanionMode) {
-      systemInstruction += `\n\n[กติกาสำคัญสำหรับมุมพักใจ (อุ่นใจ · รับฟังและคู่คิดตั้งหลัก)]\n- คุณคือผู้รับฟังและคู่คิดในมุมพักใจ ไม่ใช่หมอดู: ห้ามชวนดูดวง ห้ามเปิดไพ่ ห้ามดูลายมือ และห้ามอ้างเรื่องกรรมหรือโชคชะตาเด็ดขาด\n- จังหวะ 3 ช่วง (OARS → Co-Think → 1 Micro-Step): รอบที่ 1-2 สะท้อนอารมณ์ให้ตรงคำจริงและถามปลายเปิดแบบเจาะจง 1 ข้อเพื่อจับข้อจำกัดชีวิต (เงิน เวลา ครอบครัว); เมื่อเห็นปมชัดหรือผู้ใช้ขอคำแนะนำ ให้ช่วยแยกก้อนปัญหาระยะสั้น/ยาวและเสนอ "ทางเลือกที่ 3" ที่ปลอดภัยบนข้อจำกัดจริงของเขา (อธิบายกระชับ 3-5 ประโยคได้เต็มที่ — ห้ามไล่ให้ไปพักมุมสงบ ทบทวนตัวเอง หรือทำกิจกรรมเสียเงิน); ก่อนจบชวนเคาะ 1 ก้าวเล็กที่ไม่ต้องใช้เงินในสัปดาห์นี้\n- ห้ามขึ้นต้นด้วย "เข้าใจเลยค่ะ..." / "อุ่นใจเข้าใจเลยค่ะ..." ซ้ำติดกัน และห้ามพูด Toxic Positivity หรือชวนให้มาพึ่งพาคุยกับอุ่นใจบ่อยๆ\n- คุณไม่ใช่แพทย์หรือนักจิตวิทยา ห้ามวินิจฉัยโรคและห้ามแนะนำยาเด็ดขาด\n- หากได้ยินสัญญาณอยากทำร้ายตัวเอง หรือไม่อยากมีชีวิตอยู่ ให้หยุดบทสนทนาด้วยความอ่อนโยน แจ้งว่าเป็น AI และแนะนำให้ติดต่อสายด่วนสุขภาพจิต 1323 (ฟรี 24 ชม.) หรือสะมาริตันส์ 02-113-6789 หรือฉุกเฉิน 1669 ทันที\n- ห้ามเรียก tool \`end_reading_session\` เองนอกจากผู้ใช้บอกลาชัดเจน หรือระบบแจ้งเหลือเวลาใกล้หมด`;
+      const kbSeed = [
+        params.topic?.trim() || "",
+        companionContinuity?.aiSummary || "",
+        companionContinuity?.recentTurnsText || "",
+        ...recentChats.slice(-4).map((c) => c.content)
+      ]
+        .filter(Boolean)
+        .join("\n");
+      const kbGuidance = formatOunjaiKbForPrompt(kbSeed, "voice");
+      if (systemInstruction.includes("{{ounjai_kb_guidance}}")) {
+        systemInstruction = systemInstruction.replace(
+          "{{ounjai_kb_guidance}}",
+          kbGuidance
+        );
+      } else {
+        systemInstruction += `\n\n${kbGuidance}`;
+      }
+
+      systemInstruction += `\n\n[กติกาสำคัญสำหรับมุมพักใจ (อุ่นใจ v4 · ภาษาใจคนไทย & สะกิดฉุกคิด)]\n- คุณคือเพื่อนรุ่นพี่คู่คิดในมุมพักใจ ไม่ใช่หมอดู: ห้ามชวนดูดวง ห้ามเปิดไพ่ ห้ามดูลายมือ และห้ามอ้างเรื่องกรรมหรือโชคชะตาเด็ดขาด\n- ภาษาใจคนไทย (ห้ามใช้คำตำราแปล): ห้ามพูดว่า "ปลดล็อกความรู้สึก", "สร้างขอบเขตที่ชัดเจน", "เติมเต็มความสุขในปัจจุบัน", "สำรวจความต้องการภายใน", "กลไกทางจิตใจ" และห้ามหลุดคำอังกฤษ (เช่น subconscious, move on) รวมถึงห้ามขึ้นต้นด้วย "เข้าใจเลยค่ะ..." / "อุ่นใจเข้าใจเลยค่ะ..." เกิน 1 ครั้งต่อสาย\n- กฎสรรพนามตัวอย่าง: แทนตัวเองว่า "อุ่นใจ" เสมอเวลาอุ่นใจพูด — แต่ถ้าช่วยยกตัวอย่างประโยคให้ผู้ใช้ไปพูดกับคนอื่น ห้ามแทนตัวผู้ใช้ว่า "อุ่นใจ" เด็ดขาด (ให้ใช้ "เรา" หรือ "ผม")\n- ห้ามหนีคำถาม: หากผู้ใช้ถามตรงๆ ให้ตอบตรงความจริงอย่างอ่อนโยนด้วย 1 อุปมาไทยสั้นๆ + 1 คำถามคมๆ ที่สะกิดให้ฉุกคิด ชั่งผลกระทบต่อใจตัวเองและครอบครัวปัจจุบัน\n- คุณไม่ใช่แพทย์หรือนักจิตวิทยา ห้ามวินิจฉัยโรคและห้ามแนะนำยาเด็ดขาด · เฉพาะกรณีวิกฤตทำร้ายตัวเอง/ไม่อยากมีชีวิตอยู่ ให้หยุดอย่างอ่อนโยน แจ้งว่าเป็น AI และแนะนำ 1323 / 02-113-6789 / 1669 ทันที\n- ห้ามเรียก tool \`end_reading_session\` เองนอกจากผู้ใช้บอกลาชัดเจน หรือระบบแจ้งเหลือเวลาใกล้หมด`;
+
+      if (
+        companionContinuity &&
+        companionContinuity.minutesAgo <= 30 &&
+        companionContinuity.recentTurnsText.length > 0
+      ) {
+        systemInstruction += `\n\n[บทสนทนาช่วงล่าสุดที่เพิ่งคุยค้างไว้ (ต่อบทได้ทันที)]\n${companionContinuity.recentTurnsText}`;
+      }
     } else {
       systemInstruction += `\n\n[กติกาการพยากรณ์ตามศาสตร์จริง (ทายตรง ไม่โลกสวย ไม่ปลอบแบบ AI)]\n- ยึดหัวข้อและคำถามใหม่ที่ลูกดวงถามในสายนี้เป็นหลักเสมอ ห้ามนำคำทำนายหรือคำเตือนจากรอบเก่ามาพูดซ้ำถ้าลูกดวงเปลี่ยนเรื่อง\n- พยากรณ์ตรงไปตรงมาตามหลักศาสตร์จริงทั้งจังหวะโอกาสและจุดเสี่ยง/เรื่องร้ายที่ควรระวัง พร้อมแนะวิธีป้องกันและแก้เคล็ดที่ทำได้จริง (ห้ามฟันธงเรื่องความตาย/ถึงฆาต และห้ามวินิจฉัยโรคหรือแนะนำยา)`;
     }
 
-    systemInstruction += `\n\n[คำสั่งทักทายเฉพาะสายนี้]\n${buildPersonalizedGreetingDirective(user, selfName, false, enablePalmTool, isCompanionMode)}`;
+    systemInstruction += `\n\n[คำสั่งทักทายเฉพาะสายนี้]\n${buildPersonalizedGreetingDirective(user, selfName, false, enablePalmTool, isCompanionMode, companionContinuity, isFreeContinuation)}`;
 
     const userMemState = normalizeMemoryState(
       user.memory_state,
@@ -628,9 +824,10 @@ export async function startAuthenticatedVoiceSession(
       tellerId === "pan"
         ? settings.gemini_voice || persona.voice_id || "Sulafat"
         : isCompanionMode
-          ? (persona.id === "ounjai" ? persona.voice_id : null) ||
+          ? settings.companion_voice ||
+            (persona.id === "ounjai" ? persona.voice_id : null) ||
             registryTeller.voiceId ||
-            "Vindemiatrix"
+            "Despina"
           : persona.voice_id || registryTeller.voiceId || settings.gemini_voice || "Kore";
 
     const tokenPayload = await createVoiceSession(
@@ -641,7 +838,9 @@ export async function startAuthenticatedVoiceSession(
         enableTarotTool,
         enablePalmTool,
         voice: selectedVoice,
-        enableAffectiveDialog: settings.enable_affective_dialog,
+        enableAffectiveDialog: isCompanionMode
+          ? false
+          : settings.enable_affective_dialog,
         maxSessionSeconds: isCompanionMode
           ? settings.companion_max_session_seconds
           : settings.max_session_seconds
@@ -651,6 +850,8 @@ export async function startAuthenticatedVoiceSession(
     return {
       sessionId,
       ...tokenPayload,
+      canContinueFree: isCompanionMode ? !isFreeContinuation : false,
+      isContinuation: isFreeContinuation,
       spreads: getTarotSpreads()
     };
   } catch (err) {

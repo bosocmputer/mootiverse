@@ -93,18 +93,23 @@ export async function getAvailableProviders(): Promise<{
   allowSwitch: boolean;
   maxSessionSeconds: number;
   companionMaxSessionSeconds: number;
+  companionVoice: string;
   providers: ProviderInfo[];
 }> {
   const settings = await getAppSettings();
   const activeVoice = ALLOWED_GEMINI_VOICES.has(settings.gemini_voice)
     ? settings.gemini_voice
     : "Sulafat";
+  const companionVoice = ALLOWED_GEMINI_VOICES.has(settings.companion_voice)
+    ? settings.companion_voice
+    : "Despina";
 
   return {
     defaultProvider: env.VOICE_PROVIDER,
     allowSwitch: env.ALLOW_VOICE_PROVIDER_SWITCH,
     maxSessionSeconds: settings.max_session_seconds || env.BETA_MAX_SESSION_SECONDS,
-    companionMaxSessionSeconds: settings.companion_max_session_seconds || 600,
+    companionMaxSessionSeconds: settings.companion_max_session_seconds || 420,
+    companionVoice,
     providers: [
       {
         id: "gemini",
@@ -313,9 +318,9 @@ export async function createGeminiLiveSession(
             temperature: enableAffectiveDialog ? 0.75 : 0.7,
             maxOutputTokens: 4096,
             contextWindowCompression: {
-              triggerTokens: "9000",
+              triggerTokens: "11000",
               slidingWindow: {
-                targetTokens: "5500"
+                targetTokens: "7000"
               }
             },
             ...(enableAffectiveDialog ? { enableAffectiveDialog: true } : {}),

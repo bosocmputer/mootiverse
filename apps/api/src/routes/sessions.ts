@@ -84,7 +84,8 @@ const startSessionSchema = z
     inputMode: z.enum(["ptt", "handsfree"]).optional(),
     topic: z.string().max(200).optional(),
     fortuneTellerId: z.string().trim().regex(TELLER_ID_REGEX).optional(),
-    palmSessionId: z.string().uuid().optional()
+    palmSessionId: z.string().uuid().optional(),
+    continueFromSessionId: z.string().uuid().optional()
   })
   .optional();
 
@@ -323,7 +324,8 @@ sessionRoutes.post("/sessions/start", async (c) => {
       inputMode: parsed.data?.inputMode,
       topic: parsed.data?.topic,
       fortuneTellerId: parsed.data?.fortuneTellerId,
-      palmSessionId: parsed.data?.palmSessionId
+      palmSessionId: parsed.data?.palmSessionId,
+      continueFromSessionId: parsed.data?.continueFromSessionId
     });
     return c.json(result);
   } catch (err) {

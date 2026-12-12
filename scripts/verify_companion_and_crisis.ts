@@ -43,6 +43,10 @@ import {
   clearTellerRegistryCache,
   resolveTellerDisplay
 } from "../apps/api/src/services/tellers.js";
+import {
+  detectOunjaiThemes,
+  formatOunjaiKbForPrompt
+} from "../apps/api/src/services/ounjai-kb.js";
 
 async function main(): Promise<void> {
   // 1. Crisis signal detection + Thai idiom false-positive guards
@@ -553,6 +557,65 @@ async function main(): Promise<void> {
     "Expected hidden emergency crisis guardrail in migration 020"
   );
   console.log("[verify:companion] 14. Migration 020 everyday 1323/DMH removal: PASS");
+
+  // 15. Ounjai KB 5 Thai psychology/philosophy modules & anti-translation guide
+  assert.deepEqual(
+    detectOunjaiThemes("ฝันถึงแฟนเก่าเหมือนเกมที่เล่นไม่ชนะ"),
+    ["unfinished_ex"]
+  );
+  assert.deepEqual(
+    detectOunjaiThemes("มีหนี้บ้าน 2 ล้าน งานไม่มั่นคง เดือนชนเดือน"),
+    ["work_money_crossroads"]
+  );
+  assert.deepEqual(
+    detectOunjaiThemes("ทะเลาะกับแม่ น้อยใจคนที่บ้าน"),
+    ["relationship_family"]
+  );
+  assert.deepEqual(
+    detectOunjaiThemes("ไม่รู้ว่าชอบอะไร ว่างเปล่า หลงทาง"),
+    ["lost_identity"]
+  );
+  assert.deepEqual(
+    detectOunjaiThemes("คิดวนตอนกลางคืน นอนไม่หลับ โทษตัวเอง"),
+    ["night_rumination"]
+  );
+  const exKbVoice = formatOunjaiKbForPrompt(
+    "มีลูกมีเมียแล้ว แต่ฝันถึงแฟนเก่า เหมือนเกมที่เล่นไม่ชนะ",
+    "voice"
+  );
+  assert.ok(exKbVoice.includes("หนังที่เราดูค้างไว้ตอนจบ"), "Expected Thai metaphor in KB output");
+  assert.ok(exKbVoice.includes("หลักภาษาใจคนไทย"), "Expected anti-translation guide in KB output");
+  assert.ok(
+    exKbVoice.includes("ไม่ยอมแพ้กับตอนจบที่ยังค้างคา"),
+    "Expected sharp reflective question in KB output"
+  );
+  console.log("[verify:companion] 15. Ounjai KB 5 themes, Thai metaphors & reflective questions: PASS");
+
+  // 16. Migration 021 (Despina voice, 7-min segment, parent_session_id, v4 Thai prompt)
+  const migration021Path = path.resolve(
+    process.cwd(),
+    "../../supabase/migrations/021_ounjai_v4_kb_voice_continuity.sql"
+  );
+  const migration021Sql = fs.readFileSync(migration021Path, "utf8");
+  for (const requiredToken of [
+    "companion_voice",
+    "Despina",
+    "companion_max_session_seconds = 420",
+    "parent_session_id",
+    "{{ounjai_kb_guidance}}",
+    "{{recent_sessions_summary}}",
+    "ห้ามหนีคำถาม",
+    "ห้ามใช้คำว่า \"อุ่นใจ\" แทนตัวผู้ใช้เด็ดขาด",
+    "เฉพาะกรณีฉุกเฉินเท่านั้น",
+    "1323"
+  ]) {
+    assert.ok(
+      migration021Sql.includes(requiredToken),
+      `Expected ${requiredToken} in migration 021`
+    );
+  }
+  assert.equal(migration021Sql.includes("checkin.dmh.go.th"), false, "Migration 021 must not include checkin.dmh.go.th");
+  console.log("[verify:companion] 16. Migration 021 Ounjai v4 KB, Despina & continuity schema: PASS");
 
   console.log("COMPANION_AND_CRISIS_TESTS_PASSED");
 }

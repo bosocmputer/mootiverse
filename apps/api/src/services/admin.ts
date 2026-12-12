@@ -22,6 +22,7 @@ export interface AppSettings {
   max_session_seconds: number;
   companion_max_session_seconds: number;
   gemini_voice: string;
+  companion_voice: string;
   enable_affective_dialog: boolean;
   enable_daily_horoscope_push: boolean;
   enable_followup_push: boolean;
@@ -154,9 +155,9 @@ function computeAiCostPeriod(args: {
 }): AiCostPeriod {
   const textPrompt = Math.max(0, args.totalPrompt - args.voicePrompt);
   const textResponse = Math.max(0, args.totalResponse - args.voiceResponse);
-  // Blended Gemini 2.5 Flash Native Audio Live ($3/1M in, $12/1M out) & Flash Text ($0.30/1M in, $2.50/1M out)
+  // Calibrated from production promptTokensDetails (~95% text @ $0.50/1M + ~5% audio @ $3.00/1M = $0.625/1M in; $12/1M audio out)
   const usd =
-    (args.voicePrompt / 1_000_000) * 3.0 +
+    (args.voicePrompt / 1_000_000) * 0.625 +
     (args.voiceResponse / 1_000_000) * 12.0 +
     (textPrompt / 1_000_000) * 0.3 +
     (textResponse / 1_000_000) * 2.5;
@@ -178,8 +179,9 @@ function envDefaultSettings(): AppSettings {
     daily_session_limit: env.BETA_DAILY_SESSION_LIMIT,
     global_daily_session_limit: 50,
     max_session_seconds: env.BETA_MAX_SESSION_SECONDS,
-    companion_max_session_seconds: 600,
+    companion_max_session_seconds: 420,
     gemini_voice: "Sulafat",
+    companion_voice: "Despina",
     enable_affective_dialog: true,
     enable_daily_horoscope_push: true,
     enable_followup_push: true,
@@ -206,8 +208,9 @@ export async function getAppSettings(): Promise<AppSettings> {
            daily_session_limit,
            coalesce(global_daily_session_limit, 50) as global_daily_session_limit,
            max_session_seconds,
-           coalesce(companion_max_session_seconds, 600) as companion_max_session_seconds,
+           coalesce(companion_max_session_seconds, 420) as companion_max_session_seconds,
            coalesce(nullif(trim(gemini_voice), ''), 'Sulafat') as gemini_voice,
+           coalesce(nullif(trim(companion_voice), ''), 'Despina') as companion_voice,
            coalesce(enable_affective_dialog, true) as enable_affective_dialog,
            coalesce(enable_daily_horoscope_push, true) as enable_daily_horoscope_push,
            coalesce(enable_followup_push, true) as enable_followup_push,
@@ -239,7 +242,15 @@ export async function getAppSettings(): Promise<AppSettings> {
       );
       const baseRow = fallbackRes.rows[0];
       res = {
-        rows: baseRow ? [{ ...baseRow, companion_max_session_seconds: 600 }] : []
+        rows: baseRow
+          ? [
+              {
+                ...baseRow,
+                companion_max_session_seconds: 420,
+                companion_voice: "Despina"
+              }
+            ]
+          : []
       };
     }
     const row = res.rows[0] ?? envDefaultSettings();
@@ -270,6 +281,7 @@ export async function updateAppSettings(
        max_session_seconds = coalesce($4, max_session_seconds),
        companion_max_session_seconds = coalesce($13, companion_max_session_seconds),
        gemini_voice = coalesce($5, gemini_voice),
+       companion_voice = coalesce($14, companion_voice),
        enable_affective_dialog = coalesce($6, enable_affective_dialog),
        global_daily_session_limit = coalesce($7, global_daily_session_limit),
        enable_daily_horoscope_push = coalesce($8, enable_daily_horoscope_push),
@@ -285,8 +297,9 @@ export async function updateAppSettings(
        daily_session_limit,
        coalesce(global_daily_session_limit, 50) as global_daily_session_limit,
        max_session_seconds,
-       coalesce(companion_max_session_seconds, 600) as companion_max_session_seconds,
+       coalesce(companion_max_session_seconds, 420) as companion_max_session_seconds,
        coalesce(nullif(trim(gemini_voice), ''), 'Sulafat') as gemini_voice,
+       coalesce(nullif(trim(companion_voice), ''), 'Despina') as companion_voice,
        coalesce(enable_affective_dialog, true) as enable_affective_dialog,
        coalesce(enable_daily_horoscope_push, true) as enable_daily_horoscope_push,
        coalesce(enable_followup_push, true) as enable_followup_push,
@@ -330,6 +343,9 @@ export async function updateAppSettings(
         : null,
       typeof patch.companion_max_session_seconds === "number"
         ? patch.companion_max_session_seconds
+        : null,
+      typeof patch.companion_voice === "string" && patch.companion_voice.trim().length > 0
+        ? patch.companion_voice.trim()
         : null
     ]
   );

@@ -35,6 +35,7 @@ interface AppSettings {
   max_session_seconds: number;
   companion_max_session_seconds?: number;
   gemini_voice: string;
+  companion_voice?: string;
   enable_affective_dialog: boolean;
   enable_daily_horoscope_push: boolean;
   enable_followup_push: boolean;
@@ -349,7 +350,7 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
   const [draftGlobalLimit, setDraftGlobalLimit] = useState(50);
   const [draftChatLimit, setDraftChatLimit] = useState(30);
   const [draftMaxMinutes, setDraftMaxMinutes] = useState(7);
-  const [draftCompanionMaxMinutes, setDraftCompanionMaxMinutes] = useState(10);
+  const [draftCompanionMaxMinutes, setDraftCompanionMaxMinutes] = useState(7);
   const [testingDaily, setTestingDaily] = useState(false);
   const [cleaningPalmStorage, setCleaningPalmStorage] = useState(false);
   const [compactingAllMemory, setCompactingAllMemory] = useState(false);
@@ -500,7 +501,7 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
       setDraftCompanionMaxMinutes(
         Math.max(
           1,
-          Math.round((body.settings.companion_max_session_seconds ?? 600) / 60)
+          Math.round((body.settings.companion_max_session_seconds ?? 420) / 60)
         )
       );
     } catch (err) {
@@ -546,7 +547,7 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
       setDraftCompanionMaxMinutes(
         Math.max(
           1,
-          Math.round((body.settings.companion_max_session_seconds ?? 600) / 60)
+          Math.round((body.settings.companion_max_session_seconds ?? 420) / 60)
         )
       );
       setNotice(successMsg);
@@ -2103,7 +2104,7 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
                   </button>
                 </div>
                 <div className="mt-1 text-[10px] text-[#8E80A8]">
-                  แนะนำ 10 นาที (~15 บ./สาย)
+                  แนะนำ 7 นาที/ช่วง (ต่อฟรีได้ +1 ช่วง · ~0.72 บ./นาที)
                 </div>
               </div>
             </div>
@@ -2146,7 +2147,7 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
                 หรือกดปุ่มเล่นเพื่อทดลองฟังก่อน
               </p>
               <p className="mt-0.5 text-[10px] text-[#8E80A8]">
-                เสียงเฉพาะตัว: คำออย (ค่าเริ่มต้นด้านบน) · เซีย (Kore) · อุ่นใจ (Vindemiatrix)
+                เสียงเฉพาะตัว: คำออย (ค่าเริ่มต้นด้านบน) · เซีย (Kore) · อุ่นใจ (เลือกด้านล่าง)
               </p>
               <div className="mt-2.5 grid grid-cols-2 gap-2">
                 {(data?.voiceOptions ?? FALLBACK_VOICE_OPTIONS).map((v) => {
@@ -2210,6 +2211,84 @@ export function AdminPanel({ idToken }: AdminPanelProps) {
                     </div>
                   );
                 })}
+              </div>
+
+              <div className="mt-3 rounded-xl border border-[#6EC29C]/30 bg-[#0B0712] p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#9EE3C4]">
+                    <HeartHandshake className="h-3.5 w-3.5 text-[#6EC29C]" />
+                    <span>เสียงอุ่นใจ (มุมพักใจ · โทนนิ่งสม่ำเสมอ)</span>
+                  </div>
+                  <span className="text-[11px] font-medium text-[#6EC29C]">
+                    {data?.settings.companion_voice ?? "Despina"}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[10px] text-[#B0A2C6]">
+                  แนะนำ Despina (นุ่ม ลื่นหู) · ปิด Affective Dialog อัตโนมัติเพื่อลดเสียงแตก/เปลี่ยนตอนคุยนาน
+                </p>
+                <div className="mt-2 grid grid-cols-3 gap-2">
+                  {[
+                    { id: "Despina", label: "Despina", desc: "นุ่มนวล (แนะนำ)" },
+                    { id: "Sulafat", label: "Sulafat", desc: "อบอุ่น ใสชัด" },
+                    { id: "Vindemiatrix", label: "Vindemiatrix", desc: "อ่อนโยนเดิม" }
+                  ].map((cv) => {
+                    const active =
+                      (data?.settings.companion_voice ?? "Despina") === cv.id;
+                    const isLoadingPreview = previewLoadingVoice === cv.id;
+                    const isPlayingPreview = previewPlayingVoice === cv.id;
+                    return (
+                      <div
+                        key={cv.id}
+                        className={`flex items-center justify-between gap-1 rounded-xl border px-2 py-1.5 transition ${
+                          active
+                            ? "border-[#6EC29C] bg-[#0E221D] text-[#F5F0FA]"
+                            : "border-[#2E2245] bg-[#140E20] text-[#B0A2C6]"
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          disabled={savingSettings || !data}
+                          onClick={() => {
+                            void playVoicePreview(cv.id);
+                            if (!active) {
+                              void patchSettings(
+                                { companion_voice: cv.id },
+                                `เปลี่ยนเสียงอุ่นใจเป็น ${cv.label} แล้ว (มีผลสายถัดไป)`
+                              );
+                            }
+                          }}
+                          className="min-w-0 flex-1 text-left disabled:opacity-50"
+                        >
+                          <div className="truncate text-[11px] font-semibold text-[#F5F0FA]">
+                            {cv.label}
+                          </div>
+                          <div className="truncate text-[9px] opacity-80">
+                            {cv.desc}
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`ฟังตัวอย่างเสียง ${cv.label}`}
+                          disabled={!idToken || isLoadingPreview}
+                          onClick={() => void playVoicePreview(cv.id, true)}
+                          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md border transition disabled:opacity-50 ${
+                            isPlayingPreview
+                              ? "border-[#6EC29C] bg-[#6EC29C] text-[#0B0712]"
+                              : "border-[#2E2245] bg-[#0B0712] text-[#9EE3C4] hover:border-[#6EC29C]"
+                          }`}
+                        >
+                          {isLoadingPreview ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : isPlayingPreview ? (
+                            <Square className="h-2.5 w-2.5 fill-current" />
+                          ) : (
+                            <Play className="h-2.5 w-2.5 fill-current" />
+                          )}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
 
               <div className="mt-3 flex items-center justify-between gap-3 rounded-xl bg-[#0B0712] p-3">

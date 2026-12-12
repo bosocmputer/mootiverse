@@ -61,6 +61,8 @@ type SessionApiResponse =
       voice: string;
       wsUrl: string;
       maxSessionSeconds: number;
+      canContinueFree?: boolean;
+      isContinuation?: boolean;
     }
   | {
       sessionId?: string;
@@ -71,6 +73,8 @@ type SessionApiResponse =
       voice: string;
       webrtcUrl: string;
       maxSessionSeconds: number;
+      canContinueFree?: boolean;
+      isContinuation?: boolean;
     }
   | { error: string };
 
@@ -210,6 +214,7 @@ export interface VoiceConnectOptions {
   fortuneTellerId?: FortuneTellerId;
   palmSessionId?: string;
   palmHeadline?: string;
+  continueFromSessionId?: string;
 }
 
 export function useVoiceRoom({
@@ -233,7 +238,7 @@ export function useVoiceRoom({
   const [micChunksSent, setMicChunksSent] = useState(0);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [maxSessionSeconds, setMaxSessionSeconds] = useState(420);
-  const [companionMaxSessionSeconds, setCompanionMaxSessionSeconds] = useState(600);
+  const [companionMaxSessionSeconds, setCompanionMaxSessionSeconds] = useState(420);
   const [timeWarningActive, setTimeWarningActive] = useState(false);
   const [wrappingUp, setWrappingUp] = useState(false);
   const [errorInfo, setErrorInfo] = useState<VoiceErrorInfo | null>(null);
@@ -249,6 +254,8 @@ export function useVoiceRoom({
   const [palmScanError, setPalmScanError] = useState<PalmScanErrorInfo | null>(null);
   const [inCallPalmResult, setInCallPalmResult] = useState<InCallPalmResult | null>(null);
   const [lastEndedSessionId, setLastEndedSessionId] = useState<string | null>(null);
+  const [lastEndedCanContinueFree, setLastEndedCanContinueFree] = useState(false);
+  const [lastEndedAtMs, setLastEndedAtMs] = useState<number | null>(null);
   const [lastEndedReading, setLastEndedReading] = useState<EndedVoiceReading | null>(null);
   const [lastEndedPalmShareData, setLastEndedPalmShareData] = useState<ShareCardData | null>(null);
   const [lastEndedWasPalm, setLastEndedWasPalm] = useState(false);
@@ -261,6 +268,7 @@ export function useVoiceRoom({
   const activeProviderRef = useRef<VoiceProviderId>("gemini");
   const localLogSessionIdRef = useRef<string>("");
   const dbSessionIdRef = useRef<string | null>(null);
+  const currentCanContinueFreeRef = useRef(false);
   const isPalmVoiceCallRef = useRef(false);
   const palmScanRequestRef = useRef<PalmScanRequest | null>(null);
   const scanOrCardOverlayActiveRef = useRef(false);
@@ -375,6 +383,8 @@ export function useVoiceRoom({
       setIsPalmVoiceCall(false);
       if (shouldPromptFeedback) {
         setLastEndedSessionId(sid);
+        setLastEndedCanContinueFree(currentCanContinueFreeRef.current);
+        setLastEndedAtMs(Date.now());
         setLastEndedWasPalm(isPalmCall);
         const cardsSnapshot = revealedCardsRef.current;
         if (!isPalmCall && cardsSnapshot && cardsSnapshot.length > 0) {
@@ -672,7 +682,7 @@ export function useVoiceRoom({
       setElapsedSeconds(next);
 
       const isCompanion = tellerRef.current.discipline === "companion";
-      const warnLeadSec = isCompanion && maxSessionSeconds >= 180 ? 90 : 60;
+      const warnLeadSec = 60;
 
       if (
         !oneMinWarnedRef.current &&
@@ -683,7 +693,7 @@ export function useVoiceRoom({
         setTimeWarningActive(true);
         appendLog(
           isCompanion
-            ? "เหลือเวลาอีก 1:30 นาที — แจ้งอุ่นใจเริ่มสรุปประเด็นและก้าวเล็กๆ"
+            ? "เหลือเวลาอีก 1 นาที — แจ้งอุ่นใจสรุปประเด็นและก้าวเล็กๆ"
             : `เหลือเวลาอีก 1 นาที — แจ้ง${tellerRef.current.name}สรุปท้ายสาย`
         );
         if (activeProviderRef.current === "gemini") {
@@ -747,7 +757,7 @@ export function useVoiceRoom({
     const handleVisibility = () => {
       if (document.visibilityState === "hidden") {
         if (hiddenTimer === null) {
-          const graceMs = scanOrCardOverlayActiveRef.current ? 90_000 : 15_000;
+          const graceMs = scanOrCardOverlayActiveRef.current ? 90_000 : 45_000;
           hiddenTimer = window.setTimeout(() => {
             hiddenTimer = null;
             sendDebugEvent("auto_disconnect_hidden", {
@@ -924,11 +934,57 @@ export function useVoiceRoom({
     [appendLog, cardDrawRequest, gemini, openai]
   );
 
+  // Keep screen awake during active voice call so iPhone screen-lock does not drop mid-talk
+  useEffect(() => {
+    if (status !== "connected") return;
+    type WakeLockNav = Navigator & {
+      wakeLock?: {
+        request: (type: "screen") => Promise<{ release: () => Promise<void> }>;
+      };
+    };
+    const wakeLockApi = (navigator as WakeLockNav).wakeLock;
+    if (!wakeLockApi) return;
+
+    let active = true;
+    let sentinel: { release: () => Promise<void> } | null = null;
+
+    const acquire = async () => {
+      try {
+        const lock = await wakeLockApi.request("screen");
+        if (!active) {
+          void lock.release().catch(() => {});
+          return;
+        }
+        sentinel = lock;
+      } catch {
+        // Ignore if unsupported by embedded WebView / low-power mode
+      }
+    };
+
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && active) {
+        void acquire();
+      }
+    };
+
+    void acquire();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      active = false;
+      document.removeEventListener("visibilitychange", onVisible);
+      if (sentinel) {
+        void sentinel.release().catch(() => {});
+        sentinel = null;
+      }
+    };
+  }, [status]);
+
   const connect = useCallback(async (opts?: VoiceConnectOptions) => {
     if (connectingRef.current || status === "connecting") return;
     connectingRef.current = true;
     const resolvedTellerId = opts?.fortuneTellerId ?? fortuneTellerId;
     const palmSessionId = opts?.palmSessionId?.trim() || undefined;
+    const continueFromSessionId = opts?.continueFromSessionId?.trim() || undefined;
     const palmCall = resolvedTellerId === "pan" || Boolean(palmSessionId);
     tellerRef.current = getFortuneTeller(resolvedTellerId);
     isPalmVoiceCallRef.current = palmCall;
@@ -940,9 +996,12 @@ export function useVoiceRoom({
     const sid = createSessionId();
     localLogSessionIdRef.current = sid;
     dbSessionIdRef.current = null;
+    currentCanContinueFreeRef.current = false;
     setErrorInfo(null);
     setDisconnectNotice(null);
     setLastEndedSessionId(null);
+    setLastEndedCanContinueFree(false);
+    setLastEndedAtMs(null);
     setLastEndedReading(null);
     revealedCardsRef.current = null;
     lastCardQuestionRef.current = "";
@@ -1023,6 +1082,7 @@ export function useVoiceRoom({
           inputMode: "ptt",
           fortuneTellerId: resolvedTellerId,
           ...(palmSessionId ? { palmSessionId } : {}),
+          ...(continueFromSessionId ? { continueFromSessionId } : {}),
           ...(initialTopic ? { topic: initialTopic } : {})
         })
       });
@@ -1063,6 +1123,7 @@ export function useVoiceRoom({
       if (payload.sessionId) {
         dbSessionIdRef.current = payload.sessionId;
       }
+      currentCanContinueFreeRef.current = Boolean(payload.canContinueFree);
       if (payload.spreads) {
         setSpreads(payload.spreads);
       }
@@ -1097,8 +1158,16 @@ export function useVoiceRoom({
             const isCompanion = tellerRef.current.discipline === "companion";
             setDisconnectNotice(
               isCompanion
-                ? "สายสิ้นสุดลงเพราะเงียบไปสักพักนะคะ อุ่นใจส่งบันทึกสรุปเข้าแชต LINE ไว้ให้เรียบร้อยแล้วค่ะ"
+                ? "สายสิ้นสุดลงเพราะเงียบไปสักพักนะคะ กด 'คุยเรื่องนี้ต่อ' เพื่อเริ่มสายเสียงใสใหม่ หรือพิมพ์ต่อในแชต LINE ได้เลยค่ะ"
                 : `สายสิ้นสุดลงเพราะเงียบไปสักพักนะคะ ${tellerRef.current.shortName}ส่งสรุปคำทำนายเข้าแชต LINE ไว้ให้เรียบร้อยแล้วค่ะ`
+            );
+          } else if (
+            reason &&
+            /1011|service is currently unavailable/i.test(reason) &&
+            tellerRef.current.discipline === "companion"
+          ) {
+            setDisconnectNotice(
+              "ระบบรีเฟรชช่วงสายเสียงให้แล้วนะคะ กดปุ่ม 'คุยเรื่องนี้ต่อ' เพื่อเริ่มสายเสียงใสใหม่และต่อจากเรื่องเมื่อกี้ได้เลยค่ะ"
             );
           }
           setStatus((curr) => (curr === "error" ? "error" : "idle"));
@@ -1527,6 +1596,8 @@ export function useVoiceRoom({
     disconnectNotice,
     clearDisconnectNotice,
     lastEndedSessionId,
+    lastEndedCanContinueFree,
+    lastEndedAtMs,
     lastEndedReading,
     lastEndedPalmShareData,
     lastEndedWasPalm,

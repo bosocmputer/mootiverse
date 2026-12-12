@@ -168,9 +168,7 @@ export function sanitizeTranscriptText(raw: string): string {
 }
 
 const DANGLING_ENDING_RE =
-  /(?:ในการ|ใน|ที่|และ|แต่|กับ|ของ|ให้|จะ|เป็น|เพื่อ|หรือ|โดย|อย่าง|จาก|ถึง|คือ|ว่า|ซึ่ง|เพราะ|เมื่อ|ถ้า|หาก|จน|ต้อง|ควร|อาจ|กำลัง|กลับหัว|หัวตั้ง)\s*$/u;
-const NATURAL_THAI_ENDING_RE =
-  /(?:ค่ะ|คะ|นะคะ|นะ|ไหม|มั้ย|มั๊ย|ครับ|เลย|ด้วย|กัน|เนาะ|เนอะ|สิ|จ้า|จ๊ะ|แล้ว|อีกที|[?!。」])\s*$/u;
+  /(?:ในการ|ใน|ที่|และ|แต่|กับ|ของ|ให้|จะ|เป็น|เพื่อ|หรือ|โดย|อย่าง|จาก|ถึง|คือ|ว่า|ซึ่ง|เพราะ|เมื่อ|ถ้า|หาก|จน|ต้อง|ควร|อาจ|กำลัง|กลับหัว|หัวตั้ง|อุ่นใจว่า)\s*$/u;
 const PACING_CHECK_RE =
   /(?:จบ\s*(?:หรือ\s*ยัง|รึยัง|ยัง|เนี่ย|แล้ว\s*เหรอ|แล้ว\s*หรอ|มั้ย|ไหม|ป่ะ|ปะ)|พูด\s*ต่อ|ต่อ\s*เลย|ยัง\s*ไม่\s*จบ|ได้ยิน\s*ไหม)/u;
 const EXPLICIT_FAREWELL_RE =
@@ -196,8 +194,7 @@ export function shouldTriggerPalmScanFallback(text: string): boolean {
 export function looksAbruptlyCutOff(text: string): boolean {
   const trimmed = sanitizeTranscriptText(text);
   if (trimmed.length < 40) return false;
-  if (DANGLING_ENDING_RE.test(trimmed)) return true;
-  return trimmed.length >= 50 && !NATURAL_THAI_ENDING_RE.test(trimmed);
+  return DANGLING_ENDING_RE.test(trimmed);
 }
 
 export function isPacingCheckNotFarewell(text: string): boolean {
@@ -681,7 +678,7 @@ export function useGeminiLive() {
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
 
     const warningText = isCompanion
-      ? "[ระบบ: เหลือเวลาคุยในสายนี้อีกประมาณ 1 นาทีครึ่ง กรุณาแจ้งผู้ใช้ด้วยน้ำเสียงนุ่มนวลว่าเวลาสายนี้ใกล้หมดแล้ว จากนั้นช่วยสรุปประเด็นหลักที่คุยกันพร้อม 1 ก้าวเล็กๆ ที่ทำได้จริง และบอกอย่างอบอุ่นว่าสามารถพิมพ์คุยต่อกับอุ่นใจฟรีในแชต LINE ได้เสมอ ห้ามอ่านข้อความในวงเล็บออกเสียงและห้ามพูดเรื่องดูดวงหรือคำทำนาย]"
+      ? "[ระบบ: เหลือเวลาคุยในสายรอบนี้อีกประมาณ 1 นาทีสุดท้าย กรุณาแจ้งผู้ใช้ด้วยน้ำเสียงนุ่มนวลว่าเวลาสายรอบนี้ใกล้หมดแล้ว สรุปแก่นที่คุยกันไว้พร้อม 1 คำถามหรือ 1 ก้าวเล็กๆ และบอกว่ากดปุ่ม 'คุยเรื่องนี้ต่อ' เพื่อเริ่มสายเสียงใสใหม่ได้อีก 1 ช่วง หรือพิมพ์คุยต่อฟรีในแชต LINE ได้เสมอ ห้ามอ่านข้อความในวงเล็บออกเสียง]"
       : "[ระบบ: เหลือเวลาคุยอีก 1 นาทีสุดท้าย กรุณาสรุปคำทำนายและให้กำลังใจปิดท้ายอย่างอบอุ่น ห้ามอ่านข้อความในวงเล็บออกเสียง]";
 
     ws.send(
