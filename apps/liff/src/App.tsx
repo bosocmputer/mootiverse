@@ -447,11 +447,11 @@ export function App() {
       ? "ห้องสนทนาเปิดรับเฉพาะสมาชิกที่ได้รับเชิญ กรุณาแจ้งทีมงานเปิดสิทธิ์ให้ก่อนนะคะ"
       : meStatus.quota.exhausted
         ? activeTeller.discipline === "companion"
-          ? `รอบโทรคุยเสียงวันนี้ครบ ${meStatus.quota.used}/${meStatus.quota.limit} รอบแล้วนะคะ แต่คุณยังพิมพ์คุยกับอุ่นใจในแชต LINE ได้ฟรีต่อเลยค่ะ`
+          ? `วันนี้คุยผ่านสายเสียงครบ ${meStatus.quota.used}/${meStatus.quota.limit} รอบแล้วนะคะ แต่ยังพิมพ์คุยกับอุ่นใจในแชต LINE ได้ฟรีตลอดค่ะ`
           : `วันนี้คุณดูดวงครบ ${meStatus.quota.used}/${meStatus.quota.limit} รอบแล้วนะคะ เพื่อให้พลังงานและคำทำนายแม่นยำ พรุ่งนี้ค่อยมาดูใหม่ หรือพิมพ์คุยกับอุ่นใจในแชต LINE ได้ต่อเลยค่ะ`
         : meStatus.globalQuota?.exhausted
           ? activeTeller.discipline === "companion"
-            ? `รอบโทรคุยเสียงวันนี้ครบโควตาทั้งระบบ (${meStatus.globalQuota.limit} รอบ/วัน) แล้วนะคะ แต่คุณยังพิมพ์คุยกับอุ่นใจในแชต LINE ได้ฟรีต่อเลยค่ะ`
+            ? "วันนี้สายเสียงเต็มโควตาแล้วนะคะ แต่ยังพิมพ์คุยกับอุ่นใจในแชต LINE ได้ฟรีตลอดค่ะ"
             : `วันนี้ห้องดูดวงเปิดให้บริการครบโควตาทั้งระบบ (${meStatus.globalQuota.limit} รอบ/วัน) แล้วนะคะ พรุ่งนี้ค่อยกลับมาดูดวงใหม่ หรือพิมพ์คุยกับอุ่นใจในแชต LINE ได้ต่อเลยค่ะ`
           : null;
   const showIosFallback =
@@ -479,15 +479,23 @@ export function App() {
       return "ตั้งจิตเลือกไพ่ทาโร่บนสำรับด้านล่าง";
     }
     if (room.aiSpeaking) {
-      return `${activeTeller.name}กำลังพูด...`;
+      return activeTeller.discipline === "companion"
+        ? "อุ่นใจกำลังคุยกับคุณ..."
+        : `${activeTeller.name}กำลังพูด...`;
     }
     if (room.aiThinking) {
-      return `${activeTeller.shortName}กำลังฟังและเตรียมคำตอบ...`;
+      return activeTeller.discipline === "companion"
+        ? "อุ่นใจกำลังตั้งใจเรียบเรียงคำตอบ..."
+        : `${activeTeller.shortName}กำลังฟังและเตรียมคำตอบ...`;
     }
     if (room.pttActive) {
-      return "กำลังฟังคุณพูด — ปล่อยนิ้วเพื่อส่ง";
+      return activeTeller.discipline === "companion"
+        ? "อุ่นใจกำลังฟังอยู่ค่ะ — แตะปุ่มอีกครั้งเพื่อส่ง"
+        : "กำลังฟังคุณพูด — ปล่อยนิ้วเพื่อส่ง";
     }
-    return `กดปุ่มไมค์ด้านล่างค้างไว้เพื่อพูดกับ${activeTeller.shortName}`;
+    return activeTeller.discipline === "companion"
+      ? "แตะปุ่มไมค์ด้านล่างเพื่อเล่าให้อุ่นใจฟังได้เลยค่ะ"
+      : `กดปุ่มไมค์ด้านล่างค้างไว้เพื่อพูดกับ${activeTeller.shortName}`;
   })();
 
   const renderCallDialogue = (emptyText: string) => (
@@ -639,7 +647,7 @@ export function App() {
               <HeartHandshake className="mt-0.5 h-4 w-4 shrink-0 text-[#6EC29C]" />
               <div className="text-xs leading-relaxed text-[#D9CFE8]">
                 <span className="font-semibold text-[#F5F0FA]">มุมพักใจ · อุ่นใจ (ไม่ดูดวง)</span>{" "}
-                — พื้นที่รับฟังไม่ตัดสิน พิมพ์หรือโทรคุยระบายได้ 24 ชม. (เพื่อนรับฟัง AI เบื้องต้น ไม่ใช่แพทย์)
+                — พื้นที่ปลอดภัยสำหรับวันที่ใจล้า พิมพ์หรือโทรคุยได้ 24 ชม. ไม่ตัดสิน ไม่ดูดวง
               </div>
             </div>
           </div>
@@ -1369,7 +1377,7 @@ export function App() {
                         ขอบคุณที่แวะมาพักใจกับอุ่นใจนะคะ
                       </p>
                       <p className="leading-relaxed text-[#D9CFE8]">
-                        ระบบกำลังจัดทำบันทึกกำลังใจส่งเข้าแชต LINE ให้คุณ (เมื่อคุยครบ 3 รอบขึ้นไป) และหากต้องการพิมพ์คุยต่อ กดกลับไปแชต LINE ด้านล่างได้ทันทีค่ะ
+                        อุ่นใจเก็บสรุปเรื่องที่คุยกันวันนี้ไว้ให้แล้วนะคะ เดี๋ยวส่งเข้าแชต LINE ไว้อ่านทบทวนให้ค่ะ ถ้ายังมีเรื่องค้างในใจ กลับไปพิมพ์คุยต่อได้เสมอ
                       </p>
                     </div>
                   </div>
@@ -1419,8 +1427,8 @@ export function App() {
                       >
                         <Phone className="h-4 w-4" />
                         {room.lastEndedCanContinueFree
-                          ? "คุยเรื่องนี้ต่อ · เสียงใสใหม่ (ฟรีอีก 1 ช่วง)"
-                          : "คุยเรื่องนี้ต่อ · เสียงใสใหม่"}
+                          ? "คุยเรื่องนี้ต่อกับอุ่นใจ (ฟรีอีก 7 นาที)"
+                          : "คุยเรื่องนี้ต่อกับอุ่นใจ"}
                       </button>
                     )}
                   {liffEnv.isInClient && (
@@ -1541,7 +1549,10 @@ export function App() {
                         <div className="flex items-center justify-between gap-2.5 rounded-xl border border-[#433263]/75 bg-[#0B0712]/80 px-3 py-2">
                           <div className="min-w-0 flex-1">
                             <div className="text-[10px] font-medium text-[#ECD29E]">
-                              ผลดูล่าสุดของคุณ · {formatDaysAgoTh(activeLastReading.daysAgo)}
+                              {activeTeller.discipline === "companion"
+                                ? "ครั้งล่าสุดที่คุยกัน"
+                                : "ผลดูล่าสุดของคุณ"}{" "}
+                              · {formatDaysAgoTh(activeLastReading.daysAgo)}
                               {activeLastReading.formattedDateTh
                                 ? ` (${activeLastReading.formattedDateTh})`
                                 : ""}
@@ -1555,7 +1566,9 @@ export function App() {
                             onClick={() => setActiveTab("history")}
                             className="shrink-0 rounded-lg border border-[#2E2245] bg-[#1E1530] px-2.5 py-1 text-[11px] font-medium text-[#ECD29E] transition hover:border-[#D4AF6A]"
                           >
-                            ดูผลเดิม
+                            {activeTeller.discipline === "companion"
+                              ? "ย้อนอ่านบันทึก"
+                              : "ดูผลเดิม"}
                           </button>
                         </div>
                       )}
@@ -1573,8 +1586,10 @@ export function App() {
                   );
                 })()}
 
-                {/* Visible Memory Moment Strip (Provenance + 1-Tap Resolve / Manage) */}
-                {meStatus?.memoryMoment && !meStatus?.memoryOptOut && (
+                {/* Visible Memory Moment Strip (Fortune/Calendar reminders only — keep Ounjai sanctuary clean) */}
+                {activeTeller.discipline !== "companion" &&
+                  meStatus?.memoryMoment &&
+                  !meStatus?.memoryOptOut && (
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#2E2245] bg-[#140E20]/90 px-3.5 py-2.5 text-left">
                     <div className="flex min-w-0 flex-1 items-start gap-2">
                       <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#ECD29E]" />
@@ -1627,7 +1642,9 @@ export function App() {
                           className="inline-flex items-center gap-1.5 rounded-xl border border-[#2E2245] bg-[#140E20] px-3 py-1.5 text-[11px] font-medium text-[#ECD29E] transition hover:border-[#D4AF6A]"
                         >
                           <History className="h-3.5 w-3.5" />
-                          เปิดสมุดบันทึกดวง
+                          {activeTeller.discipline === "companion"
+                            ? "ย้อนอ่านบันทึกเดิม"
+                            : "เปิดสมุดบันทึกดวง"}
                         </button>
                       </div>
                     </div>
@@ -1652,13 +1669,13 @@ export function App() {
                         </span>
                       </button>
                       <p className="text-center text-xs text-[#B0A2C6]">
-                        พิมพ์เล่าได้ยาวๆ ในแชต LINE ไม่เสียรอบโทร · แยกชื่อและรูปอุ่นใจชัดเจน
+                        เล่าได้ยาวเท่าที่อยากระบาย เป็นส่วนตัว ไม่นับรอบโทร และไม่มีการดูดวง
                       </p>
                     </section>
 
                     <section className="space-y-2.5 border-t border-[#2E2245] pt-4">
                       <p className="text-left text-xs font-medium text-[#D9CFE8]">
-                        หรืออยากโทรคุยสดด้วยเสียง (แตะพูดสบายๆ 7 นาที · เลือกเรื่องที่อยากคุยได้)
+                        หรืออยากระบายผ่านเสียง · เลือกเรื่องที่ค้างในใจก่อนโทรได้ค่ะ
                       </p>
                       <div className="flex flex-wrap gap-1.5">
                         {OUNJAI_TOPIC_CHIPS.map((topic) => {
@@ -1694,15 +1711,15 @@ export function App() {
                       >
                         <Phone className="h-4 w-4" />
                         {!meStatus
-                          ? "โทรคุยสดกับอุ่นใจ (เสียงใส 7 นาที)"
+                          ? "โทรคุยกับอุ่นใจ (ครั้งละ 7 นาที)"
                           : !meStatus.isBetaAllowed
                             ? "รอแอดมินเปิดสิทธิ์"
                             : meStatus.quota.exhausted
-                              ? "รอบโทรคุยวันนี้ครบแล้ว (พิมพ์คุยใน LINE ได้ต่อค่ะ)"
-                              : "โทรคุยสดกับอุ่นใจ (เสียงใส 7 นาที)"}
+                              ? "วันนี้ครบโควตาโทรแล้ว (พิมพ์คุยใน LINE ได้ต่อค่ะ)"
+                              : "โทรคุยกับอุ่นใจ (ครั้งละ 7 นาที)"}
                       </button>
                       <p className="text-center text-xs text-[#B0A2C6]">
-                        แตะปุ่มไมค์เพื่อเริ่มพูด แตะอีกครั้งเพื่อส่ง · เพื่อนรับฟังและคู่คิด AI เบื้องต้น (ไม่ใช่แพทย์หรือนักจิตวิทยา)
+                        พื้นที่รับฟังและคู่คิดเบื้องต้นโดย AI · ไม่ใช่บริการทางการแพทย์หรือจิตวิทยา
                       </p>
                     </section>
                   </>
@@ -1760,7 +1777,7 @@ export function App() {
                         {activeTeller.discipline === "palmistry"
                           ? "ในสายให้กดปุ่มไมค์ค้างไว้ขณะพูด คุยเสร็จแล้วคำออยจะให้สแกนฝ่ามือกลางสายค่ะ"
                           : activeTeller.discipline === "companion"
-                            ? "พื้นที่รับฟังและคู่คิด AI เบื้องต้น (ไม่ใช่แพทย์หรือนักจิตวิทยา)"
+                            ? "พื้นที่รับฟังและคู่คิดเบื้องต้นโดย AI · ไม่ใช่บริการทางการแพทย์หรือจิตวิทยา"
                             : `ในสายให้กดปุ่มไมค์ค้างไว้ขณะพูด ปล่อยนิ้วเพื่อส่งให้${activeTeller.shortName}ฟังค่ะ`}
                       </p>
                     </section>
@@ -1800,14 +1817,14 @@ export function App() {
                                 : activeTeller.discipline === "companion"
                                   ? enteringLineCompanion
                                     ? "กำลังสลับไปห้องแชต LINE..."
-                                    : "พิมพ์คุยกับอุ่นใจในแชต LINE (ไม่เสียรอบโทร)"
+                                    : "พิมพ์คุยกับอุ่นใจในแชต LINE (ฟรี · ส่วนตัว)"
                                   : "เปิดไพ่แบบพิมพ์ถาม"}
                             </div>
                             <div className="mt-0.5 text-[11px] leading-snug text-[#B0A2C6]">
                               {activeTeller.discipline === "palmistry"
                                 ? "สแกนฝ่ามือ & พิมพ์ถามคำออยต่อได้ 3 ครั้ง"
                                 : activeTeller.discipline === "companion"
-                                  ? "พิมพ์เล่าได้ยาวๆ ในแชต LINE ไม่เสียรอบโทร · แยกชื่อและรูปอุ่นใจชัดเจน"
+                                  ? "เล่าได้ยาวเท่าที่อยากระบาย เป็นส่วนตัว ไม่นับรอบโทร และไม่มีการดูดวง"
                                   : "เลือกไพ่ 1–10 ใบ อ่านคำทำนายละเอียดและถามต่อยอดได้"}
                             </div>
                           </div>
@@ -1858,8 +1875,8 @@ export function App() {
                                   className="rounded-xl bg-[#6EC29C] px-3 py-1.5 text-[11px] font-semibold text-[#0B0712] transition hover:opacity-95"
                                 >
                                   {room.lastEndedCanContinueFree
-                                    ? "คุยเรื่องนี้ต่อ (ฟรีอีก 1 ช่วง)"
-                                    : "คุยเรื่องนี้ต่อ (เสียงใสใหม่)"}
+                                    ? "คุยเรื่องนี้ต่อ (ฟรีอีก 7 นาที)"
+                                    : "คุยเรื่องนี้ต่อ"}
                                 </button>
                               )}
                               <button

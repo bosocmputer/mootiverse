@@ -709,14 +709,14 @@ export async function startAuthenticatedVoiceSession(
   if (!isFreeContinuation && dailySessions >= settings.daily_session_limit) {
     throw new SessionQuotaError(
       isCompanionMode
-        ? `รอบโทรคุยเสียงวันนี้ครบ ${settings.daily_session_limit} รอบแล้วนะคะ แต่คุณยังพิมพ์คุยกับอุ่นใจในแชต LINE ได้ฟรีต่อเลยค่ะ`
+        ? `วันนี้คุยผ่านสายเสียงครบ ${settings.daily_session_limit} รอบแล้วนะคะ แต่ยังพิมพ์คุยกับอุ่นใจในแชต LINE ได้ฟรีตลอดค่ะ`
         : `วันนี้คุณใช้โควตาดูดวง/โทรคุยสดครบ ${settings.daily_session_limit} ครั้งแล้วนะคะ พรุ่งนี้ค่อยมาใหม่ หรือพิมพ์คุยกับอุ่นใจในแชต LINE ได้ต่อเลยค่ะ`
     );
   }
   if (globalSessions >= settings.global_daily_session_limit) {
     throw new SessionQuotaError(
       isCompanionMode
-        ? `รอบโทรคุยเสียงวันนี้ครบโควตาทั้งระบบ (${settings.global_daily_session_limit} รอบ/วัน) แล้วนะคะ แต่คุณยังพิมพ์คุยกับอุ่นใจในแชต LINE ได้ฟรีต่อเลยค่ะ`
+        ? "วันนี้สายเสียงเต็มโควตาแล้วนะคะ แต่ยังพิมพ์คุยกับอุ่นใจในแชต LINE ได้ฟรีตลอดค่ะ"
         : `วันนี้ห้องสนทนาเปิดให้บริการครบโควตาทั้งระบบ (${settings.global_daily_session_limit} รอบ/วัน) แล้วนะคะ พรุ่งนี้ค่อยกลับมาใหม่ หรือพิมพ์คุยกับอุ่นใจในแชต LINE ได้ต่อเลยค่ะ`
     );
   }

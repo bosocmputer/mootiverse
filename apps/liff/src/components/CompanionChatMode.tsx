@@ -180,7 +180,7 @@ export function CompanionChatMode({
         {/* Non-Medical AI Transparency Disclaimer */}
         <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#6EC29C]/20 pt-2.5 text-[10px] text-[#D9CFE8]">
           <span>
-            เพื่อนรับฟังและคู่คิด AI เบื้องต้น (ไม่ใช่แพทย์หรือนักจิตวิทยา)
+            พื้นที่รับฟังและคู่คิดเบื้องต้นโดย AI · ไม่ใช่บริการทางการแพทย์หรือจิตวิทยา
           </span>
         </div>
       </div>

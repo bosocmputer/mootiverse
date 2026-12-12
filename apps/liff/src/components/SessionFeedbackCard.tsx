@@ -26,7 +26,7 @@ const COMPANION_SENTIMENT_OPTIONS: ReadonlyArray<{
   value: FeedbackSentiment;
   label: string;
 }> = [
-  { value: "positive", label: "สบายใจขึ้นมาก" },
+  { value: "positive", label: "ใจเบาขึ้นมาก" },
   { value: "neutral", label: "พอใช้ได้" },
   { value: "negative", label: "ยังไม่ค่อยช่วย" }
 ];
@@ -216,7 +216,7 @@ export function SessionFeedbackCard({
           <span>
             {isCompanion
               ? "อุ่นใจดีใจที่ช่วยให้ใจเบาลงได้บ้างนะคะ พักใจเมื่อไรแวะมาคุยได้เสมอค่ะ"
-              : "ดีใจที่ได้ช่วยเปิดมุมมองให้นะ ขอให้สิ่งดีๆ ที่ตั้งใจไว้ราบรื่นครับ/ค่ะ"}
+              : "ดีใจที่ได้ช่วยเปิดมุมมองให้นะคะ ขอให้สิ่งดีๆ ที่ตั้งใจไว้ราบรื่นค่ะ"}
           </span>
         </div>
       )}
@@ -281,7 +281,7 @@ export function SessionFeedbackCard({
         </div>
         {commentSaved && (
           <p className="text-[11px] text-[#6EC29C]">
-            {shortDisplay}รับทราบข้อความเรียบร้อยแล้ว ขอบคุณมากเลยนะครับ/คะ
+            {shortDisplay}ได้รับข้อความแล้วนะคะ ขอบคุณที่แวะมาบอกกันค่ะ
           </p>
         )}
       </div>
