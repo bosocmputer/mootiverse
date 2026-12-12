@@ -640,7 +640,7 @@ export function App() {
               <Phone className="mt-0.5 h-4 w-4 shrink-0 text-[#D4AF6A]" />
               <div className="text-xs leading-relaxed text-[#D9CFE8]">
                 <span className="font-semibold text-[#F5F0FA]">โทรคุยสด &amp; จำเรื่องเดิมได้</span>{" "}
-                — คุยต่อเนื่องข้ามรอบพร้อมสมุดบันทึกดวง
+                — คุยต่อเนื่องข้ามรอบพร้อมสมุดบันทึก
               </div>
             </div>
             <div className="flex items-start gap-3">
@@ -974,7 +974,7 @@ export function App() {
                       className="inline-flex items-center gap-1.5 rounded-xl border border-[#2E2245] bg-[#140E20] px-3 py-1.5 text-[11px] font-medium text-[#ECD29E] transition hover:border-[#D4AF6A]"
                     >
                       <History className="h-3.5 w-3.5" />
-                      เปิดสมุดบันทึกดวง
+                      เปิดสมุดบันทึก
                     </button>
                   </div>
                 </div>
@@ -1213,7 +1213,7 @@ export function App() {
                     className="inline-flex items-center gap-1.5 rounded-xl border border-[#2E2245] bg-[#140E20] px-3 py-1.5 text-[11px] font-medium text-[#ECD29E] transition hover:border-[#D4AF6A]"
                   >
                     <History className="h-3.5 w-3.5" />
-                    เปิดสมุดบันทึกดวง
+                    เปิดสมุดบันทึก
                   </button>
                 </div>
               </div>
@@ -1644,7 +1644,7 @@ export function App() {
                           <History className="h-3.5 w-3.5" />
                           {activeTeller.discipline === "companion"
                             ? "ย้อนอ่านบันทึกเดิม"
-                            : "เปิดสมุดบันทึกดวง"}
+                            : "เปิดสมุดบันทึก"}
                         </button>
                       </div>
                     </div>
@@ -2247,7 +2247,7 @@ export function App() {
               }`}
             >
               <History className="h-4 w-4" />
-              <span>สมุดบันทึกดวง</span>
+              <span>สมุดบันทึก</span>
             </button>
             {isAdmin && (
               <button

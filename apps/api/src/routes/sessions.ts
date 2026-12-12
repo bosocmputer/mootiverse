@@ -9,6 +9,7 @@ import {
   pushLineMessages
 } from "../services/line.js";
 import { getAppSettings } from "../services/admin.js";
+import { logAppEvent } from "../services/diagnostic-log.js";
 import { computeThaiAstrology } from "../services/astrology.js";
 import {
   getExistingDailyHoroscopeForUser,
@@ -479,6 +480,17 @@ sessionRoutes.post("/sessions/:id/end", async (c) => {
       parsed.data.durationSeconds,
       parsed.data.transcript,
       parsed.data.usage
+    );
+    logAppEvent(
+      "sessions",
+      "session_ended_route",
+      {
+        status: parsed.data.status,
+        durationSeconds: parsed.data.durationSeconds ?? null,
+        turns: parsed.data.transcript?.length ?? 0,
+        awaitSummary: Boolean(parsed.data.awaitSummary)
+      },
+      { sessionId, userId: lineUserId }
     );
     if (parsed.data.awaitSummary) {
       const postRes = await processPostSession(sessionId, { skipLinePush: true }).catch((postErr) => {
@@ -1322,6 +1334,21 @@ sessionRoutes.post("/sessions/:id/send-summary", async (c) => {
     const lineUserId = c.get("lineUserId");
     await assertSessionOwnership(sessionId, lineUserId);
     const result = await pushStoredSessionSummaryToLine(sessionId);
+    logAppEvent(
+      "sessions",
+      "send_summary_route",
+      {
+        sent: result.sent,
+        alreadySent: Boolean(result.alreadySent),
+        reason: result.reason ?? null,
+        lineError: result.lineError ?? null
+      },
+      {
+        sessionId,
+        userId: lineUserId,
+        level: result.lineError ? "warn" : "info"
+      }
+    );
     return c.json({ ok: true, ...result });
   } catch (err) {
     return handleSessionError(

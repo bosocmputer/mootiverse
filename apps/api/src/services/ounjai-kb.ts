@@ -219,7 +219,7 @@ export function formatAllOunjaiKbCompactForVoice(
   const allThemeIds = Object.keys(OUNJAI_KB_MODULES) as OunjaiThemeId[];
 
   const sections: string[] = [
-    "[คลังมุมมองจิตวิทยาและปรัชญาไทย 5 หมวดหลัก (เลือกใช้เฉพาะเรื่องที่คุยจริง ห้ามท่องชื่อตำรา)]"
+    "[มุมมองจิตวิทยาไทย 5 หมวด (เลือกใช้ตามเรื่องที่คุยจริง ห้ามท่องชื่อตำรา)]"
   ];
 
   if (primaryId) {
@@ -229,10 +229,10 @@ export function formatAllOunjaiKbCompactForVoice(
     sections.push(
       [
         `• [หมวดหลักตอนนี้] ${mod.titleTh}`,
-        `  แก่นความคิด: ${mod.coreInsightTh}`,
-        `  ตัวอย่างภาพจำภาษาไทย: ${metaphor}`,
-        `  ตัวอย่างคำถามสะกิดใจ (เลือกปรับใช้ 1 ข้อ): ${questions}`,
-        `  จุดเตือนสติ: ${mod.realityGuardTh}`
+        `  แก่น: ${mod.coreInsightTh}`,
+        `  ภาพจำ: ${metaphor}`,
+        `  คำถาม: ${questions}`,
+        `  ระวัง: ${mod.realityGuardTh}`
       ].join("\n")
     );
   }
@@ -245,9 +245,7 @@ export function formatAllOunjaiKbCompactForVoice(
     const mod = OUNJAI_KB_MODULES[id];
     const metaphor = mod.thaiMetaphors[0] ?? "";
     const question = mod.reflectiveQuestions[0] ?? "";
-    sections.push(
-      `• ${mod.titleTh}: ภาพจำ "${metaphor}" | คำถาม "${question}" | ระวัง: ${mod.realityGuardTh}`
-    );
+    sections.push(`• ${mod.id}: ภาพจำ "${metaphor}" | ถาม "${question}"`);
   }
 
   sections.push(THAI_ANTI_TRANSLATION_GUIDE);

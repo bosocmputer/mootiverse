@@ -149,7 +149,7 @@ async function main(): Promise<void> {
       },
       {
         bounds: { x: 833, y: HERO_HEIGHT, width: 834, height: BOTTOM_HEIGHT },
-        action: { type: "uri", label: "สมุดบันทึกดวง", uri: historyUrl }
+        action: { type: "uri", label: "สมุดบันทึก", uri: historyUrl }
       },
       {
         bounds: { x: 1667, y: HERO_HEIGHT, width: 833, height: BOTTOM_HEIGHT },
@@ -203,7 +203,7 @@ async function main(): Promise<void> {
       },
       {
         bounds: { x: 833, y: HERO_HEIGHT, width: 834, height: BOTTOM_HEIGHT },
-        action: { type: "uri", label: "สมุดบันทึกดวง", uri: historyUrl }
+        action: { type: "uri", label: "สมุดบันทึก", uri: historyUrl }
       },
       {
         bounds: { x: 1667, y: HERO_HEIGHT, width: 833, height: BOTTOM_HEIGHT },

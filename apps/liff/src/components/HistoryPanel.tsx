@@ -481,7 +481,7 @@ export function HistoryPanel({
         | (HistoryResponse & { error?: string })
         | null;
       if (!histRes.ok || !body) {
-        throw new Error(body?.error || `โหลดสมุดบันทึกดวงไม่สำเร็จ (${histRes.status})`);
+        throw new Error(body?.error || `โหลดสมุดบันทึกไม่สำเร็จ (${histRes.status})`);
       }
       setData(body);
       if (dailyRes && dailyRes.ok) {
@@ -944,7 +944,7 @@ export function HistoryPanel({
       <section className="my-6 py-6 text-center">
         <History className="mx-auto mb-3 h-8 w-8 text-[#ECD29E]" />
         <h2 className="font-display text-lg font-semibold text-[#F5F0FA]">
-          เข้าสู่ระบบ LINE เพื่อเปิดสมุดบันทึกดวง
+          เข้าสู่ระบบ LINE เพื่อเปิดสมุดบันทึก
         </h2>
         <p className="mt-1.5 text-xs leading-relaxed text-[#B0A2C6]">
           บันทึกคำทำนายและข้อมูลส่วนตัวถูกผูกไว้กับบัญชี LINE ของคุณเท่านั้น
@@ -963,7 +963,7 @@ export function HistoryPanel({
   if (!idToken) {
     return (
       <section className="my-4 rounded-2xl border border-[#2E2245] bg-[#140E20] p-5 text-center text-xs text-[#B0A2C6]">
-        กรุณาเปิดผ่านแอป LINE เพื่อดูสมุดบันทึกดวงส่วนตัวของคุณนะคะ
+        กรุณาเปิดผ่านแอป LINE เพื่อดูสมุดบันทึกส่วนตัวของคุณนะคะ
       </section>
     );
   }
@@ -1108,7 +1108,7 @@ export function HistoryPanel({
           <h2 className="font-display truncate text-xl font-semibold tracking-tight text-[#F5F0FA]">
             {data?.user.nickname?.trim()
               ? `คุณ${data.user.nickname.trim()}`
-              : "สมุดบันทึกดวงของคุณ"}
+              : "สมุดบันทึกของคุณ"}
           </h2>
           <p className="mt-0.5 truncate text-xs text-[#B0A2C6]">
             {data?.user.astrology
@@ -1133,7 +1133,7 @@ export function HistoryPanel({
           )}
           <button
             type="button"
-            aria-label="รีเฟรชสมุดบันทึกดวง"
+            aria-label="รีเฟรชสมุดบันทึก"
             disabled={loading}
             onClick={() => void loadHistory()}
             className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-[#2E2245] bg-[#140E20] text-[#ECD29E] transition hover:border-[#D4AF6A]/60 disabled:opacity-50"
@@ -1143,9 +1143,9 @@ export function HistoryPanel({
         </div>
       </header>
 
-      {/* 3-Tab Sub-Navigation (บันทึกดวง | เส้นทางชีวิต | ตั้งค่า) */}
+      {/* 3-Tab Sub-Navigation (บันทึกทั้งหมด | เส้นทางชีวิต | ตั้งค่า) */}
       <nav
-        aria-label="หมวดสมุดบันทึกดวง"
+        aria-label="หมวดสมุดบันทึก"
         className="grid grid-cols-3 gap-1 rounded-xl border border-[#2E2245] bg-[#140E20] p-1"
       >
         <button
@@ -1158,7 +1158,7 @@ export function HistoryPanel({
           }`}
         >
           <Sun className="h-3.5 w-3.5 shrink-0" />
-          <span>บันทึกดวง</span>
+          <span>บันทึกทั้งหมด</span>
         </button>
         <button
           type="button"
@@ -1348,7 +1348,7 @@ export function HistoryPanel({
 
             {loading && !data ? (
               <div className="py-8 text-center text-xs text-[#B0A2C6]">
-                กำลังเปิดสมุดบันทึกดวง...
+                กำลังเปิดสมุดบันทึก...
               </div>
             ) : !data || filteredSessions.length === 0 ? (
               <div className="rounded-2xl border border-[#2E2245] bg-[#140E20] p-6 text-center text-xs text-[#B0A2C6]">

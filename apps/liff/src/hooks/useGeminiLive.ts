@@ -168,7 +168,9 @@ export function sanitizeTranscriptText(raw: string): string {
 }
 
 const DANGLING_ENDING_RE =
-  /(?:ในการ|ใน|ที่|และ|แต่|กับ|ของ|ให้|จะ|เป็น|เพื่อ|หรือ|โดย|อย่าง|จาก|ถึง|คือ|ว่า|ซึ่ง|เพราะ|เมื่อ|ถ้า|หาก|จน|ต้อง|ควร|อาจ|กำลัง|กลับหัว|หัวตั้ง|อุ่นใจว่า)\s*$/u;
+  /(?:ในการ|ใน|ที่|และ|แต่|กับ|ของ|ให้|จะ|เป็น|เพื่อ|หรือ|โดย|อย่าง|จาก|ถึง|คือ|ว่า|ซึ่ง|เพราะ|เมื่อ|ถ้า|หาก|จน|ต้อง|ควร|อาจ|กำลัง|กลับหัว|หัวตั้ง|อุ่นใจว่า|ส่องนำทาง|ส่องนําทาง|เส้นทาง|อุ่นใจ)\s*$/u;
+const COMPLETE_THAI_END_RE =
+  /(?:ค่ะ|คะ|ครับ|นะ|เนาะ|จ้า|ค่า|ไหม|มั้ย|มั๊ย|เหรอ|หรอ|หรือเปล่า|เลย|แล้ว|ได้|พอ|ก่อน|กัน|ดี|เอง|จัง|นะจ๊ะ|[.!?…])$/u;
 const PACING_CHECK_RE =
   /(?:จบ\s*(?:หรือ\s*ยัง|รึยัง|ยัง|เนี่ย|แล้ว\s*เหรอ|แล้ว\s*หรอ|มั้ย|ไหม|ป่ะ|ปะ)|พูด\s*ต่อ|ต่อ\s*เลย|ยัง\s*ไม่\s*จบ|ได้ยิน\s*ไหม)/u;
 const EXPLICIT_FAREWELL_RE =
@@ -193,8 +195,12 @@ export function shouldTriggerPalmScanFallback(text: string): boolean {
 
 export function looksAbruptlyCutOff(text: string): boolean {
   const trimmed = sanitizeTranscriptText(text);
-  if (trimmed.length < 40) return false;
-  return DANGLING_ENDING_RE.test(trimmed);
+  if (trimmed.length < 36) return false;
+  if (DANGLING_ENDING_RE.test(trimmed)) return true;
+  if (trimmed.length >= 60 && !COMPLETE_THAI_END_RE.test(trimmed)) {
+    return true;
+  }
+  return false;
 }
 
 export function isPacingCheckNotFarewell(text: string): boolean {
@@ -1283,12 +1289,43 @@ export function useGeminiLive() {
                   durationMs
                 });
               }
+              const rawUsage = msg.usageMetadata as
+                | {
+                    promptTokenCount?: number;
+                    responseTokenCount?: number;
+                    candidatesTokenCount?: number;
+                    promptTokensDetails?: Array<{ modality?: string; tokenCount?: number }>;
+                  }
+                | undefined;
+              const promptTokenCount =
+                typeof rawUsage?.promptTokenCount === "number"
+                  ? rawUsage.promptTokenCount
+                  : null;
+              const responseTokenCount =
+                typeof rawUsage?.responseTokenCount === "number"
+                  ? rawUsage.responseTokenCount
+                  : typeof rawUsage?.candidatesTokenCount === "number"
+                    ? rawUsage.candidatesTokenCount
+                    : null;
+              const audioPromptTokens =
+                rawUsage?.promptTokensDetails?.find((d) => d.modality === "AUDIO")
+                  ?.tokenCount ?? null;
+              const textPromptTokens =
+                rawUsage?.promptTokensDetails?.find((d) => d.modality === "TEXT")
+                  ?.tokenCount ?? null;
+
               cb.onTelemetry?.("model_turn_complete", {
                 assistantText: finalAssistant || null,
                 latencyMs: currentTurnLatencyMsRef.current ?? null,
                 responseDurationMs: durationMs ?? null,
                 micChunksSent: micChunksSentRef.current,
                 audioUnderruns: playback.getUnderrunCount(),
+                cutoffDetected: finalAssistant ? looksAbruptlyCutOff(finalAssistant) : false,
+                endingSnippet: finalAssistant ? finalAssistant.slice(-28) : null,
+                promptTokenCount,
+                responseTokenCount,
+                textPromptTokens,
+                audioPromptTokens,
                 usageMetadata: msg.usageMetadata ?? null
               });
               playback.resetTurnStats();

@@ -1,6 +1,7 @@
 import { type Content, GoogleGenAI, ThinkingLevel } from "@google/genai";
 import { env } from "../env.js";
 import { getAppSettings } from "./admin.js";
+import { logAppEvent } from "./diagnostic-log.js";
 import {
   buildCrisisSupportReplyText,
   detectCrisisSignal,
@@ -16,7 +17,7 @@ import {
   getRecentChatLogs,
   type UserRecord
 } from "./memory.js";
-import { formatOunjaiKbForPrompt } from "./ounjai-kb.js";
+import { detectOunjaiThemes, formatOunjaiKbForPrompt } from "./ounjai-kb.js";
 import { recordUserActivity } from "./retention.js";
 import {
   formatRecentSessions,
@@ -92,11 +93,18 @@ export async function replyCompanionChat(
     history?: CompanionHistoryItem[];
   }
 ): Promise<CompanionChatResult> {
+  const startedAtMs = Date.now();
   const user = await ensureUser(lineUserId);
   void recordUserActivity(lineUserId).catch(() => {});
 
   // Hard-coded Crisis Safety Check before beta/quota/LLM/DB logging (PDPA sensitive-data guard)
   if (detectCrisisSignal(params.message).isCrisis) {
+    logAppEvent(
+      "companion",
+      "crisis_signal_detected",
+      { channel: (params.history?.length ?? 0) > 0 ? "liff" : "line" },
+      { userId: lineUserId, level: "warn" }
+    );
     return {
       reply: buildCrisisSupportReplyText(user.nickname),
       isCrisis: true,
@@ -238,10 +246,24 @@ export async function replyCompanionChat(
 
   await appendChatTurn(lineUserId, params.message.trim(), reply, "ounjai").catch(() => {});
 
+  const remainingChats = Math.max(0, settings.daily_chat_limit - (dailyCount + 1));
+  logAppEvent(
+    "companion",
+    "chat_reply",
+    {
+      channel: (params.history?.length ?? 0) > 0 ? "liff" : "line",
+      themes: detectOunjaiThemes(params.message),
+      replyChars: reply.length,
+      latencyMs: Date.now() - startedAtMs,
+      remainingChats
+    },
+    { userId: lineUserId }
+  );
+
   return {
     reply,
     isCrisis: false,
-    remainingChats: Math.max(0, settings.daily_chat_limit - (dailyCount + 1))
+    remainingChats
   };
 }
 

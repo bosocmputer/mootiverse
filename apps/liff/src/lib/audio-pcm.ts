@@ -115,7 +115,7 @@ export function encodeInt16ChunksToWavBlob(
 export class PcmPlaybackQueue {
   private readonly context: AudioContext;
   private readonly sampleRate: number;
-  private readonly initialBufferSec = 0.16;
+  private readonly initialBufferSec = 0.24;
   private readonly inputGain: GainNode;
   private readonly compressor: DynamicsCompressorNode;
   private readonly makeupGain: GainNode;

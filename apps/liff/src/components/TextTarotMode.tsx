@@ -483,7 +483,7 @@ export function TextTarotMode({
             </h2>
           </div>
           <p className="mt-1 text-sm leading-relaxed text-[#B0A2C6]">
-            เลือกชุดไพ่ที่ต้องการ {teller.name}จะอ่านคำทำนายครบทุกใบพร้อมส่งสรุปเข้าสมุดบันทึกดวงในแชท LINE
+            เลือกชุดไพ่ที่ต้องการ {teller.name}จะอ่านคำทำนายครบทุกใบพร้อมส่งสรุปเข้าสมุดบันทึกในแชท LINE
           </p>
 
           <label className="mt-4 block text-sm font-medium text-[#ECD29E]">
@@ -975,7 +975,7 @@ export function TextTarotMode({
                   }}
                   className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#D4AF6A] py-2.5 text-xs font-semibold text-[#0B0712] hover:bg-[#ECD29E]"
                 >
-                  <History className="h-3.5 w-3.5" /> เปิดสมุดบันทึกดวง
+                  <History className="h-3.5 w-3.5" /> เปิดสมุดบันทึก
                 </button>
               )}
             </div>

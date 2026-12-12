@@ -231,7 +231,7 @@ export function InCallPalmBoard({
           <div className="flex items-start gap-2 rounded-xl border border-[#6EC29C]/30 bg-[#111C18] px-3 py-2 text-[11px] text-[#D9CFE8]">
             <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#6EC29C]" />
             <span>
-              เก็บรูปลายมือแบบลิงก์ส่วนตัวสำหรับสรุป LINE และสมุดบันทึกดวง (ลบอัตโนมัติใน 30 วัน หรือลบเองได้ตลอด)
+              เก็บรูปลายมือแบบลิงก์ส่วนตัวสำหรับสรุป LINE และสมุดบันทึก (ลบอัตโนมัติใน 30 วัน หรือลบเองได้ตลอด)
             </span>
           </div>
         </div>

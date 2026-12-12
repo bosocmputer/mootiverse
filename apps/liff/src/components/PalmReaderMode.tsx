@@ -674,7 +674,7 @@ export function PalmReaderMode({
               <span className="font-semibold text-[#6EC29C]">
                 คุ้มครองข้อมูลส่วนบุคคล (PDPA):{" "}
               </span>
-              ระบบเก็บรูปลายมือที่ครอปและขีดเส้นแล้วแบบลิงก์ส่วนตัวเพื่อแสดงในสรุป LINE และสมุดบันทึกดวง (ลบอัตโนมัติใน 30 วัน หรือกดลบเองได้ตลอดเวลา)
+              ระบบเก็บรูปลายมือที่ครอปและขีดเส้นแล้วแบบลิงก์ส่วนตัวเพื่อแสดงในสรุป LINE และสมุดบันทึก (ลบอัตโนมัติใน 30 วัน หรือกดลบเองได้ตลอดเวลา)
             </p>
           </div>
         </section>
@@ -1136,7 +1136,7 @@ export function PalmReaderMode({
                   }}
                   className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#433263] bg-[#140E20] py-2.5 text-xs font-semibold text-[#ECD29E] hover:border-[#D4AF6A]"
                 >
-                  <History className="h-3.5 w-3.5" /> เปิดสมุดบันทึกดวง
+                  <History className="h-3.5 w-3.5" /> เปิดสมุดบันทึก
                 </button>
               )}
             </div>

@@ -43,6 +43,7 @@ import {
   clearTellerRegistryCache,
   resolveTellerDisplay
 } from "../apps/api/src/services/tellers.js";
+import { looksAbruptlyCutOff } from "../apps/liff/src/hooks/useGeminiLive.js";
 import {
   detectOunjaiThemes,
   formatAllOunjaiKbCompactForVoice,
@@ -293,7 +294,7 @@ async function main(): Promise<void> {
   assert.ok(parsedReminder.title.includes("11:45"), "Expected 11:45 in extracted reminder title");
   assert.ok(
     MEMORY_OPT_OUT_REMINDER_NOTICE.includes("เปิดความจำ") &&
-      MEMORY_OPT_OUT_REMINDER_NOTICE.includes("สมุดบันทึกดวง"),
+      MEMORY_OPT_OUT_REMINDER_NOTICE.includes("สมุดบันทึก"),
     "Expected PDPA opt-out reminder notice to explain both ways to re-enable memory"
   );
   console.log("[verify:companion] 9. normalizeThaiEventDate & explicit reminder extraction: PASS");
@@ -646,6 +647,31 @@ async function main(): Promise<void> {
   }
   assert.equal(migration021Sql.includes("checkin.dmh.go.th"), false, "Migration 021 must not include checkin.dmh.go.th");
   console.log("[verify:companion] 16. Migration 021 Ounjai v4 KB, Despina & continuity schema: PASS");
+
+  // 17. Abrupt mid-sentence cutoff detector (real log cases 13:08–13:10 + complete sentences)
+  for (const truncatedSample of [
+    "พอชัดเจนเรื่องเงินแล้วก็จะช่วยให้ตัดสินใจได้ง่ายขึ้นนะคะ เหมือนเวลาที่เราต้องเลือกเดินทางในคืนที่มืดมิดน่ะค่ะ ถ้าเรามีไฟฉายส่องนําทาง",
+    "อุ่นใจขอโทษนะคะ อาจจะอธิบายไม่ชัดเจนพอค่ะคืออุ่นใจอยากชวนคุณบอสลองคิดดูว่าระหว่างการทำงานที่เดิมที่ดูไม่มั่นคงเรื่องเงินกับการไปเริ่มต้นใหม่กับเพื่อนที่เป็นสตาร์ทอัพที่ยังไม่มีรายได้เส้นทาง",
+    "ต้องขออภัยจริงๆค่ะอาจจะเป็นปัญหาทางเทคนิคหรือจังหวะการประมวลผลนะคะ อุ่นใจพยายามจะสื่อสารให้ชัดเจนที่สุดค่ะเมื่อสักครู่อุ่นใจ"
+  ]) {
+    assert.equal(
+      looksAbruptlyCutOff(truncatedSample),
+      true,
+      `Expected abrupt cutoff match for: ${truncatedSample.slice(-30)}`
+    );
+  }
+  for (const completeSample of [
+    "ได้เลยค่ะ คุณบอสสบายใจที่จะคลี่คลายเรื่องไหนก่อนก็ได้เลยนะคะ อุ่นใจอยู่ตรงนี้พร้อมฟังเสมอค่ะ",
+    "ถ้าให้ชั่งใจดูคุณบอสตอนนี้กังวลเรื่องไหนมากกว่ากันแน่คะ ระหว่างความอยู่รอดระยะสั้นกับเส้นทางระยะยาว?",
+    "พอมีความตั้งใจชัดเจนแบบนี้ก็ดีเลยค่ะ คุณบอสลองคิดทางเลือกที่สามดูดีไหม"
+  ]) {
+    assert.equal(
+      looksAbruptlyCutOff(completeSample),
+      false,
+      `Did not expect abrupt cutoff for complete sentence: ${completeSample.slice(-30)}`
+    );
+  }
+  console.log("[verify:companion] 17. looksAbruptlyCutOff detector (cutoffs vs complete Thai turns): PASS");
 
   console.log("COMPANION_AND_CRISIS_TESTS_PASSED");
 }

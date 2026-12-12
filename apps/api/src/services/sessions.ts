@@ -1,6 +1,7 @@
 import { getPool } from "../db/pool.js";
 import { env } from "../env.js";
 import { getAppSettings } from "./admin.js";
+import { logAppEvent } from "./diagnostic-log.js";
 import { computeThaiAstrology, type ThaiAstrologyInfo } from "./astrology.js";
 import {
   buildMemoryOpeningHook,
@@ -784,7 +785,7 @@ export async function startAuthenticatedVoiceSession(
         systemInstruction += `\n\n${kbGuidance}`;
       }
 
-      systemInstruction += `\n\n[กติกาสำคัญสำหรับมุมพักใจ (อุ่นใจ v4 · ภาษาใจคนไทย & สะกิดฉุกคิด)]\n- คุณคือเพื่อนรุ่นพี่คู่คิดในมุมพักใจ ไม่ใช่หมอดู: ห้ามชวนดูดวง ห้ามเปิดไพ่ ห้ามดูลายมือ และห้ามอ้างเรื่องกรรมหรือโชคชะตาเด็ดขาด\n- ภาษาใจคนไทย (ห้ามใช้คำตำราแปล): ห้ามพูดว่า "ปลดล็อกความรู้สึก", "สร้างขอบเขตที่ชัดเจน", "เติมเต็มความสุขในปัจจุบัน", "สำรวจความต้องการภายใน", "กลไกทางจิตใจ" และห้ามหลุดคำอังกฤษ (เช่น subconscious, move on) รวมถึงห้ามขึ้นต้นด้วย "เข้าใจเลยค่ะ..." / "อุ่นใจเข้าใจเลยค่ะ..." เกิน 1 ครั้งต่อสาย\n- กฎสรรพนามตัวอย่าง: แทนตัวเองว่า "อุ่นใจ" เสมอเวลาอุ่นใจพูด — แต่ถ้าช่วยยกตัวอย่างประโยคให้ผู้ใช้ไปพูดกับคนอื่น ห้ามแทนตัวผู้ใช้ว่า "อุ่นใจ" เด็ดขาด (ให้ใช้ "เรา" หรือ "ผม")\n- ห้ามหนีคำถาม: หากผู้ใช้ถามตรงๆ ให้ตอบตรงความจริงอย่างอ่อนโยนด้วย 1 อุปมาไทยสั้นๆ + 1 คำถามคมๆ ที่สะกิดให้ฉุกคิด ชั่งผลกระทบต่อใจตัวเองและครอบครัวปัจจุบัน\n- คุณไม่ใช่แพทย์หรือนักจิตวิทยา ห้ามวินิจฉัยโรคและห้ามแนะนำยาเด็ดขาด · เฉพาะกรณีวิกฤตทำร้ายตัวเอง/ไม่อยากมีชีวิตอยู่ ให้หยุดอย่างอ่อนโยน แจ้งว่าเป็น AI และแนะนำ 1323 / 02-113-6789 / 1669 ทันที\n- ห้ามเรียก tool \`end_reading_session\` เองนอกจากผู้ใช้บอกลาชัดเจน หรือระบบแจ้งเหลือเวลาใกล้หมด`;
+      systemInstruction += `\n\n[กติกาเสียงสดอุ่นใจ v4.1 (สั้น กระชับ ไม่ถามวน)]\n- พูดแต่ละรอบให้สั้นกระชับ 2–3 ประโยค (~10–15 วินาที/รอบ) เพื่อโต้ตอบเป็นธรรมชาติและเสียงใสตลอดสาย ห้ามบรรยายยาวเกิน 20 วินาทีรวดเดียว\n- เสนอทางเลือกที่ 3 ทันที: หากสองทางที่ผู้ใช้ชั่งใจยังติดขัดหรือเสี่ยงทั้งคู่ ห้ามถามวนว่าทางไหนดีกว่า — ให้ชวนคิด "ทางเลือกที่ 3" ที่ปลอดภัยทันที (เช่น ประคองรายได้เดิมไว้ก่อน แล้วแบ่งเวลานอกงานทดลอง)\n- ภาษาใจคนไทย: แทนตัวเองว่า "อุ่นใจ" แต่ถ้ายกตัวอย่างคำพูดผู้ใช้ให้ใช้ "เรา/ผม" · ห้ามขึ้นต้นว่า "เข้าใจเลยค่ะ/อุ่นใจเข้าใจเลยค่ะ" เกิน 1 ครั้งต่อสาย · ห้ามใช้คำตำราแปลหรือคำอังกฤษ\n- ไม่ดูดวง/ไม่เปิดไพ่/ไม่วินิจฉัยโรค · กรณีวิกฤตทำร้ายตัวเอง/ไม่อยากมีชีวิตอยู่เท่านั้น ให้แจ้งว่าเป็น AI และแนะ 1323 / 02-113-6789 / 1669`;
 
       if (
         companionContinuity &&
@@ -847,6 +848,30 @@ export async function startAuthenticatedVoiceSession(
       }
     );
 
+    logAppEvent(
+      "voice",
+      "voice_session_created",
+      {
+        tellerId,
+        discipline,
+        isContinuation: isFreeContinuation,
+        parentSessionId: isFreeContinuation
+          ? (companionContinuity?.id ?? null)
+          : null,
+        topic: params.topic?.trim() || null,
+        voiceName: selectedVoice,
+        enableAffectiveDialog: isCompanionMode
+          ? false
+          : settings.enable_affective_dialog,
+        maxSessionSeconds: isCompanionMode
+          ? settings.companion_max_session_seconds
+          : settings.max_session_seconds,
+        systemInstructionChars: systemInstruction.length,
+        approxSystemTokens: Math.round(systemInstruction.length / 2.2)
+      },
+      { sessionId, userId: lineUserId }
+    );
+
     return {
       sessionId,
       ...tokenPayload,
@@ -855,6 +880,16 @@ export async function startAuthenticatedVoiceSession(
       spreads: getTarotSpreads()
     };
   } catch (err) {
+    logAppEvent(
+      "voice",
+      "voice_session_start_error",
+      {
+        tellerId,
+        discipline,
+        error: err instanceof Error ? err.message : String(err)
+      },
+      { sessionId, userId: lineUserId, level: "error" }
+    );
     await pool
       .query(
         `update public.sessions

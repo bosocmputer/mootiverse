@@ -1,6 +1,7 @@
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import { getPool } from "../db/pool.js";
 import { env } from "../env.js";
+import { logAppEvent } from "./diagnostic-log.js";
 import {
   buildSessionSummaryFlexMessage,
   type LineFlexMessage,
@@ -395,6 +396,12 @@ export async function pushStoredSessionSummaryToLine(
     return { sent: false, alreadySent: true };
   }
   if (await hasContinuationChild(sessionId)) {
+    logAppEvent(
+      "post-session",
+      "line_summary_push",
+      { action: "skipped", reason: "superseded_by_continuation" },
+      { sessionId, userId: row.user_id }
+    );
     return { sent: false, reason: "superseded_by_continuation" };
   }
 
@@ -439,6 +446,20 @@ export async function pushStoredSessionSummaryToLine(
       flexMessage,
       "palmistry"
     );
+    logAppEvent(
+      "post-session",
+      "line_summary_push",
+      {
+        readingType: "palmistry",
+        action: sendRes.lineSent ? "sent" : "failed",
+        error: sendRes.lineError ?? null
+      },
+      {
+        sessionId,
+        userId: row.user_id,
+        level: sendRes.lineError ? "warn" : "info"
+      }
+    );
     return { sent: sendRes.lineSent, lineError: sendRes.lineError };
   }
 
@@ -456,6 +477,17 @@ export async function pushStoredSessionSummaryToLine(
     const userTurns = transcript.filter((item) => item.role === "user").length;
 
     if (cards.length === 0 && userTurns < 3 && !row.parent_session_id) {
+      logAppEvent(
+        "post-session",
+        "line_summary_push",
+        {
+          readingType: resolvedReadingType,
+          action: "skipped",
+          reason: "below_threshold",
+          userTurns
+        },
+        { sessionId, userId: row.user_id }
+      );
       return { sent: false, reason: "below_threshold" };
     }
 
@@ -479,6 +511,20 @@ export async function pushStoredSessionSummaryToLine(
       row.user_id,
       flexMessage,
       isPalmWithoutAnalysis ? "palmistry-voice-only" : resolvedReadingType
+    );
+    logAppEvent(
+      "post-session",
+      "line_summary_push",
+      {
+        readingType: resolvedReadingType,
+        action: sendRes.lineSent ? "sent" : "failed",
+        error: sendRes.lineError ?? null
+      },
+      {
+        sessionId,
+        userId: row.user_id,
+        level: sendRes.lineError ? "warn" : "info"
+      }
     );
     return { sent: sendRes.lineSent, lineError: sendRes.lineError };
   }
@@ -773,6 +819,7 @@ async function processPostSessionInternal(
   const selfName = tellerDisplay.shortName;
 
   let effectiveTranscript = transcript;
+  let mergedParentTurns = 0;
   if (isCompanionSession && row.parent_session_id) {
     const parentRes = await pool.query<{ transcript: unknown }>(
       `select transcript from public.sessions where id = $1::uuid`,
@@ -780,6 +827,7 @@ async function processPostSessionInternal(
     );
     const parentTranscript = normalizeTranscript(parentRes.rows[0]?.transcript);
     if (parentTranscript.length > 0) {
+      mergedParentTurns = parentTranscript.length;
       effectiveTranscript = [...parentTranscript, ...transcript];
     }
   }
@@ -830,7 +878,8 @@ async function processPostSessionInternal(
             advice:
               "ก้าวเล็กๆ ที่จับต้องได้และไม่เพิ่มภาระเงินหรือเวลา 1-2 ประโยคที่เชื่อมโยงตรงกับเรื่องที่คุยในสายนี้ (ห้ามเขียนคำปลอบกว้างๆ ซ้ำซากอย่าง 'พักผ่อนในมุมสงบ' หรือ 'ทำกิจกรรมเล็กๆ น้อยๆ' หากไม่ได้คุยเรื่องนั้นจริง)"
           }),
-          "กติกา PDPA Sensitive-Data Guard: สามารถสรุปบริบทชีวิตจริงเรื่องงาน การเงิน เวลา ครอบครัว และทางเลือกที่ได้คิดร่วมกันได้ แต่ห้ามวินิจฉัยโรค ห้ามเก็บอาการซึมเศร้า/วิกฤตสุขภาพจิต/การใช้ยา/ความคิดทำร้ายตัวเอง ลงใน headline, summary หรือ advice เด็ดขาด และห้ามพูดเรื่องการดูดวงหรือไพ่"
+          "กติกา PDPA Sensitive-Data Guard: สามารถสรุปบริบทชีวิตจริงเรื่องงาน การเงิน เวลา ครอบครัว และทางเลือกที่ได้คิดร่วมกันได้ แต่ห้ามวินิจฉัยโรค ห้ามเก็บอาการซึมเศร้า/วิกฤตสุขภาพจิต/การใช้ยา/ความคิดทำร้ายตัวเอง ลงใน headline, summary หรือ advice เด็ดขาด และห้ามพูดเรื่องการดูดวงหรือไพ่",
+          "กติกาความสะอาดของบันทึก: ห้ามกล่าวถึงปัญหาทางเทคนิค สัญญาณขัดข้อง เสียงขาด/แหบ หรือการทดสอบระบบลงใน headline, summary หรือ advice เด็ดขาด ให้สรุปเฉพาะเรื่องราวชีวิต ความรู้สึก และทางเลือกของผู้ใช้เท่านั้น"
         ]
       : isPalmWithoutAnalysis
       ? [
@@ -972,6 +1021,21 @@ async function processPostSessionInternal(
     [sessionId, storedSummary]
   );
 
+  logAppEvent(
+    "post-session",
+    "summary_generated",
+    {
+      readingType: resolvedReadingType,
+      parentSessionId: row.parent_session_id,
+      mergedParentTurns,
+      childTurns: transcript.length,
+      totalTurns: effectiveTranscript.length,
+      userTurns,
+      headlineChars: headline.length
+    },
+    { sessionId, userId: row.user_id }
+  );
+
   let memoryUpdated = false;
   if (
     !isCompanionSession &&
@@ -1039,6 +1103,28 @@ async function processPostSessionInternal(
     lineSent = sendRes.lineSent;
     lineError = sendRes.lineError;
   }
+
+  logAppEvent(
+    "post-session",
+    "line_summary_push",
+    {
+      readingType: resolvedReadingType,
+      action: shouldPushToLine ? (lineSent ? "sent" : "failed") : "skipped",
+      reason: options.skipLinePush
+        ? "skip_option"
+        : supersededByChild
+          ? "superseded_by_continuation"
+          : cards.length === 0 && userTurns < 3
+            ? "below_threshold"
+            : null,
+      error: lineError ?? null
+    },
+    {
+      sessionId,
+      userId: row.user_id,
+      level: lineError ? "warn" : "info"
+    }
+  );
 
   return {
     processed: true,

@@ -411,8 +411,8 @@ function buildHtml(opts: {
 
       <div class="tile">
         <div class="medallion">${opts.historyIconSvg}</div>
-        <h2 class="tile-title">สมุดบันทึกดวง</h2>
-        <p class="tile-sub">คำทำนาย &amp; บันทึกย้อนหลัง</p>
+        <h2 class="tile-title">สมุดบันทึก</h2>
+        <p class="tile-sub">ผลดูดวง · บันทึกอุ่นใจ</p>
       </div>
 
       ${rightTile}

@@ -8,6 +8,7 @@ import {
 import { env } from "../env.js";
 import { MAE_MOR_PAN_VOICE_PROMPT } from "../prompts/mae-mor-pan.js";
 import { getAppSettings } from "./admin.js";
+import { logAppEvent } from "./diagnostic-log.js";
 
 export type VoiceProviderId = "gemini" | "openai";
 export type VoiceInputMode = "ptt" | "handsfree";
@@ -318,9 +319,9 @@ export async function createGeminiLiveSession(
             temperature: enableAffectiveDialog ? 0.75 : 0.7,
             maxOutputTokens: 4096,
             contextWindowCompression: {
-              triggerTokens: "11000",
+              triggerTokens: "7500",
               slidingWindow: {
-                targetTokens: "7000"
+                targetTokens: "4200"
               }
             },
             ...(enableAffectiveDialog ? { enableAffectiveDialog: true } : {}),
@@ -362,6 +363,16 @@ export async function createGeminiLiveSession(
       throw new VoiceUpstreamError("Gemini authTokens.create returned an empty token.");
     }
 
+    logAppEvent("voice", "gemini_token_minted", {
+      model,
+      voiceName,
+      enableAffectiveDialog,
+      effectiveMaxSeconds,
+      compressionTrigger: 7500,
+      compressionTarget: 4200,
+      instructionChars: instructionText.length
+    });
+
     return {
       provider: "gemini",
       token,
@@ -372,8 +383,14 @@ export async function createGeminiLiveSession(
       maxSessionSeconds: effectiveMaxSeconds
     };
   } catch (error) {
-    if (error instanceof VoiceUpstreamError) throw error;
     const message = error instanceof Error ? error.message : String(error);
+    logAppEvent(
+      "voice",
+      "gemini_token_error",
+      { model, voiceName, error: message },
+      { level: "error" }
+    );
+    if (error instanceof VoiceUpstreamError) throw error;
     throw new VoiceUpstreamError(`Failed to create Gemini ephemeral token: ${message}`);
   }
 }

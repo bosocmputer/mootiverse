@@ -1673,7 +1673,7 @@ export function buildSessionSummaryFlexMessage(
           height: "sm",
           action: {
             type: "uri",
-            label: "สมุดบันทึกดวง / แชร์",
+            label: "สมุดบันทึก / แชร์",
             uri: historyUrl
           }
         },
@@ -4007,13 +4007,13 @@ export function buildSavedEventTicketFlexMessage(input: {
       paddingAll: "10px",
       action: {
         type: "uri",
-        label: "เปิดสมุดบันทึกดวง",
+        label: "เปิดสมุดบันทึก",
         uri: `${cleanLiff}${sep}tab=history`
       },
       contents: [
         {
           type: "text",
-          text: "เปิดสมุดบันทึกดวง",
+          text: "เปิดสมุดบันทึก",
           size: "xs",
           weight: "bold",
           color: "#ECD29E",
@@ -4862,13 +4862,13 @@ export function buildUpcomingEventsListFlexMessage(
       paddingAll: "10px",
       action: {
         type: "uri",
-        label: "เปิดสมุดบันทึกดวง",
+        label: "เปิดสมุดบันทึก",
         uri: `${cleanLiff}${sep}tab=history`
       },
       contents: [
         {
           type: "text",
-          text: "เปิดสมุดบันทึกดวง",
+          text: "เปิดสมุดบันทึก",
           size: "xs",
           weight: "bold",
           color: "#ECD29E",

@@ -315,7 +315,10 @@ export function useVoiceRoom({
         body: JSON.stringify({
           sessionId: localLogSessionIdRef.current || undefined,
           event,
-          data
+          data: {
+            ...(dbSessionIdRef.current ? { dbSessionId: dbSessionIdRef.current } : {}),
+            ...(data ?? {})
+          }
         })
       }).catch(() => {});
     },
@@ -419,6 +422,14 @@ export function useVoiceRoom({
       if (shouldAwaitSummary) {
         setFinalizingCall(true);
       }
+
+      sendDebugEvent("session_end_sent", {
+        dbSessionId: sid,
+        endStatus,
+        durationSeconds,
+        turns: transcriptsRef.current.length,
+        keepalive
+      });
 
       fetch(`/api/sessions/${sid}/end`, {
         method: "POST",
@@ -1132,6 +1143,14 @@ export function useVoiceRoom({
       if (typeof payload.maxSessionSeconds === "number") {
         setMaxSessionSeconds(payload.maxSessionSeconds);
       }
+      sendDebugEvent("session_started_ok", {
+        dbSessionId: payload.sessionId ?? null,
+        tellerId: resolvedTellerId,
+        isContinuation: Boolean(payload.isContinuation),
+        canContinueFree: Boolean(payload.canContinueFree),
+        maxSessionSeconds: payload.maxSessionSeconds,
+        voice: payload.voice
+      });
 
       const callbacks = {
         onConnected: () => {
