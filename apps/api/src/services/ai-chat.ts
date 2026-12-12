@@ -4,6 +4,7 @@ import {
   buildMemoryOpeningHook,
   type ChatLogRow,
   extractThaiEventTimeMinutes,
+  formatEventReminderScheduleTh,
   formatMinutesAsThaiClock,
   formatUserMemoryForPrompt,
   getBangkokDateIso,
@@ -20,7 +21,9 @@ export interface MaeMorChatResult {
   savedEvent?: {
     title: string;
     eventDate: string;
+    note?: string | null;
   } | null;
+  savedEventOnly?: boolean;
   memoryOptOutBlockedReminder?: boolean;
 }
 
@@ -292,7 +295,7 @@ export async function generateMaeMorChatReply(
     };
   }
 
-  let savedEvent: { title: string; eventDate: string } | null = null;
+  let savedEvent: { title: string; eventDate: string; note?: string | null } | null = null;
   if (eventCall && !user.memory_opt_out) {
     const rawTitle = typeof eventCall.args?.title === "string" ? eventCall.args.title : "";
     const rawDate =
@@ -304,18 +307,19 @@ export async function generateMaeMorChatReply(
       normalizeThaiEventDate(userText, todayBangkok);
     const derivedFallback = explicitReminder;
     const titleToSave = rawTitle.trim() || derivedFallback?.title || "";
+    const resolvedNote = rawNote ?? derivedFallback?.note ?? null;
 
     if (titleToSave && resolvedDate) {
       const res = await saveUpcomingEventForUser(user.line_user_id, {
         title: titleToSave,
         eventDate: resolvedDate,
-        note: rawNote ?? derivedFallback?.note ?? null
+        note: resolvedNote
       }).catch((err: unknown) => {
         console.warn("[MaeMorChat] save_upcoming_event failed:", err);
         return { saved: false, eventDate: null, title: "" };
       });
       if (res.saved && res.eventDate) {
-        savedEvent = { title: res.title, eventDate: res.eventDate };
+        savedEvent = { title: res.title, eventDate: res.eventDate, note: resolvedNote };
       } else {
         console.warn("[MaeMorChat] save_upcoming_event returned saved=false:", {
           rawDate,
@@ -334,7 +338,11 @@ export async function generateMaeMorChatReply(
       }
     );
     if (res.saved && res.eventDate) {
-      savedEvent = { title: res.title, eventDate: res.eventDate };
+      savedEvent = {
+        title: res.title,
+        eventDate: res.eventDate,
+        note: explicitReminder.note ?? null
+      };
     }
   }
 
@@ -346,8 +354,21 @@ export async function generateMaeMorChatReply(
       .trim()
   );
 
+  const savedEventSchedule = savedEvent
+    ? formatEventReminderScheduleTh(savedEvent.title, savedEvent.note)
+    : null;
+  const savedEventOnly = Boolean(
+    savedEvent &&
+      !rawText &&
+      !suggestPalm &&
+      !suggestTarotTopic &&
+      !suggestCompanionTopic
+  );
+
   const replyText = savedEvent && !rawText
-    ? `บันทึกเตือน "${savedEvent.title}" วันที่ ${formatThaiShortDate(savedEvent.eventDate)} ไว้ในระบบเรียบร้อยแล้วนะคะ ระบบจะส่งการ์ดเตือนให้ช่วงเช้า 08:00–10:30 น. ค่ะ`
+    ? savedEventSchedule?.hasExactTime
+      ? `บันทึกเตือน "${savedEvent.title}" วันที่ ${formatThaiShortDate(savedEvent.eventDate)} เรียบร้อยแล้วนะคะ ระบบจะส่งการ์ดเตือนก่อนเวลานัด 15–30 นาที (${savedEventSchedule.windowLabel}) ค่ะ`
+      : `บันทึกเตือน "${savedEvent.title}" วันที่ ${formatThaiShortDate(savedEvent.eventDate)} เรียบร้อยแล้วนะคะ ระบบจะส่งการ์ดเตือนช่วงเช้า 08:00–10:30 น. ค่ะ`
     : suggestPalm
       ? rawText ||
         "เรื่องดูลายมือให้หมอดูคำออยช่วยสแกนวิเคราะห์ 6 เส้นสำคัญบนฝ่ามือให้นะคะ กดปุ่มเข้าห้องสแกนดูลายมือด้านล่างได้เลยค่ะ"
@@ -367,6 +388,7 @@ export async function generateMaeMorChatReply(
     suggestTarotTopic,
     suggestPalm,
     suggestCompanionTopic,
-    savedEvent
+    savedEvent,
+    savedEventOnly
   };
 }

@@ -802,12 +802,29 @@ lineWebhookRoutes.post("/line/webhook", async (c) => {
         continue;
       }
 
-      const messages: LineMessage[] = [{ type: "text", text: result.replyText }];
-      if (result.savedEvent && !result.suggestPalm && !result.suggestTarotTopic) {
+      const messages: LineMessage[] =
+        result.savedEventOnly && result.savedEvent
+          ? [
+              buildSavedEventTicketFlexMessage({
+                title: result.savedEvent.title,
+                eventDate: result.savedEvent.eventDate,
+                note: result.savedEvent.note,
+                liffUrl: env.PUBLIC_LIFF_URL,
+                assetBaseUrl: env.PUBLIC_APP_URL
+              })
+            ]
+          : [{ type: "text", text: result.replyText }];
+      if (
+        !result.savedEventOnly &&
+        result.savedEvent &&
+        !result.suggestPalm &&
+        !result.suggestTarotTopic
+      ) {
         messages.push(
           buildSavedEventTicketFlexMessage({
             title: result.savedEvent.title,
             eventDate: result.savedEvent.eventDate,
+            note: result.savedEvent.note,
             liffUrl: env.PUBLIC_LIFF_URL,
             assetBaseUrl: env.PUBLIC_APP_URL
           })
