@@ -7,6 +7,7 @@ import type {
   PersonalizedDailyCaution,
   ThaiLuckyShirtColors
 } from "./daily-horoscope.js";
+import { formatEventReminderScheduleTh } from "./memory.js";
 
 export interface LineQuickReplyItem {
   type: "action";
@@ -3986,11 +3987,13 @@ export function buildHelpMenuFlexMessage(
 export function buildSavedEventTicketFlexMessage(input: {
   title: string;
   eventDate: string;
+  note?: string | null;
   liffUrl?: string;
   assetBaseUrl?: string;
 }): LineFlexMessage {
   const base = resolveAssetBaseUrl(input.assetBaseUrl) || FALLBACK_PUBLIC_APP_URL;
   const cleanTitle = input.title.trim() || "นัดสำคัญของคุณ";
+  const schedule = formatEventReminderScheduleTh(cleanTitle, input.note);
   const formattedDate = formatThaiCalendarDate(input.eventDate);
   const cleanLiff = (input.liffUrl ?? "").trim();
   const sep = cleanLiff.includes("?") ? "&" : "?";
@@ -4088,7 +4091,9 @@ export function buildSavedEventTicketFlexMessage(input: {
               },
               {
                 type: "text",
-                text: "ระบบจะส่งการ์ดเตือนช่วงเช้า 08:00–10:30 น.",
+                text: schedule.hasExactTime
+                  ? `ระบบจะส่งการ์ดเตือนก่อนเวลานัด 15–30 นาที (${schedule.windowLabel})`
+                  : "ระบบจะส่งการ์ดเตือนช่วงเช้า 08:00–10:30 น.",
                 size: "xxs",
                 color: "#B0A2C6",
                 margin: "xs",
@@ -4609,6 +4614,7 @@ export interface UpcomingEventsListFlexInput {
     id: string;
     title: string;
     eventDate: string;
+    note?: string | null;
     remindedAt?: string | null;
   }>;
   todayIso: string;
@@ -4709,7 +4715,7 @@ export function buildUpcomingEventsListFlexMessage(
           },
           {
             type: "text",
-            text: "ฝากเตือนได้ตลอดเวลา เพื่อให้ระบบส่งการ์ดเตือนช่วงเช้า 08:00–10:30 น.",
+            text: "ฝากเตือนได้ตลอดเวลา — นัดที่ระบุเวลาจะเตือนก่อนนัด 15–30 นาที (นัดไม่ระบุเวลาเตือนรอบเช้า 08:00–10:30 น.)",
             size: "xxs",
             color: "#B0A2C6",
             wrap: true
@@ -4751,7 +4757,7 @@ export function buildUpcomingEventsListFlexMessage(
       const cleanTitle = ev.title.trim() || "นัดสำคัญ";
       const statusText = ev.remindedAt
         ? "แจ้งเตือนแล้ว"
-        : "รอส่งการ์ดเตือน 08:00–10:30 น.";
+        : formatEventReminderScheduleTh(cleanTitle, ev.note).shortStatusLabel;
       const statusColor = ev.remindedAt ? "#6EC29C" : "#B0A2C6";
 
       bodyContents.push({

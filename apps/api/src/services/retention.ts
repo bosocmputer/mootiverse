@@ -19,7 +19,12 @@ import {
   type LineFlexMessage,
   pushLineMessages
 } from "./line.js";
-import { normalizeMemoryState, type UpcomingEventItem } from "./memory.js";
+import { logAppEvent } from "./diagnostic-log.js";
+import {
+  extractThaiEventTimeMinutes,
+  normalizeMemoryState,
+  type UpcomingEventItem
+} from "./memory.js";
 import { getLatestReadingsByDiscipline } from "./sessions.js";
 
 export interface UserNotificationPrefs {
@@ -667,23 +672,46 @@ function parseIsoDayUtcMs(iso: string): number | null {
 
 export function classifyUpcomingEventNudge(
   event: UpcomingEventItem,
-  todayIso: string
+  todayIso: string,
+  options?: { nowMinuteOfDay?: number; inDigestWindow?: boolean }
 ): "pre_event" | "post_event" | null {
   const evMs = parseIsoDayUtcMs(event.eventDate);
   const todayMs = parseIsoDayUtcMs(todayIso);
   if (evMs === null || todayMs === null) return null;
 
   const diffDays = Math.round((evMs - todayMs) / MS_PER_DAY);
-  if ((diffDays === 1 || diffDays === 0) && !event.remindedAt) {
-    return "pre_event";
-  }
+  const inDigestWindow = options?.inDigestWindow ?? true;
+  const eventTimeMin = extractThaiEventTimeMinutes(event.title, event.note);
+
   if (diffDays === -2 && !event.checkedInAt) {
-    return "post_event";
+    return inDigestWindow ? "post_event" : null;
+  }
+
+  if (!event.remindedAt) {
+    if (eventTimeMin !== null) {
+      if (diffDays !== 0) return null;
+      if (options?.nowMinuteOfDay === undefined) {
+        return "pre_event";
+      }
+      const startMin = Math.max(0, eventTimeMin - 30);
+      const endMin = Math.min(23 * 60 + 59, eventTimeMin + 5);
+      return options.nowMinuteOfDay >= startMin &&
+        options.nowMinuteOfDay <= endMin
+        ? "pre_event"
+        : null;
+    }
+    if ((diffDays === 1 || diffDays === 0) && inDigestWindow) {
+      return "pre_event";
+    }
   }
   return null;
 }
 
-async function runUpcomingEventNudgeTick(todayIso: string): Promise<void> {
+async function runUpcomingEventNudgeTick(
+  todayIso: string,
+  nowMinuteOfDay: number,
+  inDigestWindow: boolean
+): Promise<void> {
   const pool = getPool();
   // User-requested appointment reminders deduplicate per-event via remindedAt / checkedInAt,
   // so they intentionally bypass the 1-push/day cap used by automated morning horoscopes.
@@ -721,7 +749,10 @@ async function runUpcomingEventNudgeTick(todayIso: string): Promise<void> {
     let targetIndex = -1;
     let nudgeKind: "pre_event" | "post_event" | null = null;
     for (let i = 0; i < state.upcomingEvents.length; i += 1) {
-      const kind = classifyUpcomingEventNudge(state.upcomingEvents[i]!, todayIso);
+      const kind = classifyUpcomingEventNudge(state.upcomingEvents[i]!, todayIso, {
+        nowMinuteOfDay,
+        inDigestWindow
+      });
       if (kind) {
         targetIndex = i;
         nudgeKind = kind;
@@ -751,6 +782,23 @@ async function runUpcomingEventNudgeTick(todayIso: string): Promise<void> {
     });
 
     const pushRes = await pushLineMessages(row.line_user_id, [flex]);
+    const eventTimeMin = extractThaiEventTimeMinutes(ev.title, ev.note);
+    logAppEvent(
+      "retention",
+      "event_nudge_push",
+      {
+        eventId: ev.id,
+        eventDate: ev.eventDate,
+        eventTimeMin,
+        nudgeKind,
+        sent: pushRes.sent,
+        error: pushRes.error ?? null
+      },
+      {
+        userId: row.line_user_id,
+        level: pushRes.error ? "warn" : "info"
+      }
+    );
     if (pushRes.sent) {
       const stampedAt = new Date().toISOString();
       const updatedEvents = state.upcomingEvents.map((item, idx) => {
@@ -819,8 +867,12 @@ export async function runRetentionTick(): Promise<void> {
       (nowBkk.hour === 10 && nowBkk.minute <= 30) ||
       nowBkk.hour === 19 ||
       (nowBkk.hour === 20 && nowBkk.minute <= 30);
-    if (settings.enable_followup_push && inEventNudgeWindow) {
-      await runUpcomingEventNudgeTick(nowBkk.dateIso);
+    if (settings.enable_followup_push) {
+      await runUpcomingEventNudgeTick(
+        nowBkk.dateIso,
+        nowBkk.hour * 60 + nowBkk.minute,
+        inEventNudgeWindow
+      );
     }
 
     const inEveningWindow =

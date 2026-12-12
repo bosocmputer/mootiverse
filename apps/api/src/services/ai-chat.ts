@@ -3,6 +3,8 @@ import { env } from "../env.js";
 import {
   buildMemoryOpeningHook,
   type ChatLogRow,
+  extractThaiEventTimeMinutes,
+  formatMinutesAsThaiClock,
   formatUserMemoryForPrompt,
   getBangkokDateIso,
   normalizeThaiEventDate,
@@ -153,14 +155,21 @@ export function extractExplicitReminderFromUserText(
   }
 
   const timeMatch = /(?:ตอน|เวลา)?\s*(\d{1,2}[:.]\d{2}\s*(?:น\.)?)/.exec(cleanInput);
-  const note = timeMatch?.[1]?.trim() || null;
+  const parsedTimeMins = extractThaiEventTimeMinutes(cleanInput, null);
+  const note =
+    timeMatch?.[1]?.trim() ||
+    (parsedTimeMins !== null ? `${formatMinutesAsThaiClock(parsedTimeMins)} น.` : null);
 
   let title = cleanInput
     .replace(/(?:วันนี้|พรุ่งนี้|มะรืนนี้|มะรืน)/g, " ")
     .replace(/\d{4}[-/]\d{1,2}[-/]\d{1,2}/g, " ")
     .replace(/\d{1,2}[-/]\d{1,2}(?:[-/]\d{2,4})?/g, " ")
     .replace(/(?:ฝากเตือน|ช่วยเตือน|เตือนด้วย|จดนัด|ช่วยจำนัด)/g, " ")
-    .replace(/(?:ตอน|เวลา)\s*\d{1,2}[:.]\d{2}\s*(?:น\.)?/g, " ")
+    .replace(/(?:ตอน|เวลา)?\s*\d{1,2}[:.]\d{2}\s*(?:น\.)?/g, " ")
+    .replace(
+      /(?:ตอน|เวลา)?\s*(?:บ่าย\s*[1-5](?:\s*โมง)?|บ่ายโมง|[1-5]\s*ทุ่ม|[1-6]\s*โมงเย็น|(?:1[01]|[6-9])\s*โมง(?:\s*เช้า)?|ตี\s*[1-5]|เที่ยงคืน|เที่ยง)(?:\s*ครึ่ง|\s*\d{1,2}\s*นาที)?/gu,
+      " "
+    )
     .replace(/(?:ด้วยนะ|ด้วยค่ะ|ด้วยครับ|หน่อยนะ|หน่อยค่ะ|หน่อยครับ|ทีนะ)\s*$/g, " ")
     .replace(/\s+/g, " ")
     .trim();

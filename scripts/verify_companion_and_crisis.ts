@@ -292,6 +292,14 @@ async function main(): Promise<void> {
   assert.equal(parsedReminder.eventDate, "2026-12-12");
   assert.ok(parsedReminder.title.includes("TikTok"), "Expected TikTok in extracted reminder title");
   assert.ok(parsedReminder.title.includes("11:45"), "Expected 11:45 in extracted reminder title");
+  const spokenReminder = extractExplicitReminderFromUserText(
+    "พรุ่งนี้ 12/12 ฝากเตือนประชุมบ่าย 2 ครึ่งด้วยนะ",
+    "2026-12-11"
+  );
+  assert.ok(spokenReminder, "Expected spoken Thai time reminder extraction to succeed");
+  assert.equal(spokenReminder.eventDate, "2026-12-12");
+  assert.equal(spokenReminder.note, "14:30 น.");
+  assert.ok(spokenReminder.title.includes("14:30 น."), "Expected 14:30 น. normalized in title");
   assert.ok(
     MEMORY_OPT_OUT_REMINDER_NOTICE.includes("เปิดความจำ") &&
       MEMORY_OPT_OUT_REMINDER_NOTICE.includes("สมุดบันทึก"),
@@ -343,7 +351,16 @@ async function main(): Promise<void> {
   const ticketJson = assertValidFlex(savedTicketFlex, "savedEventTicket");
   assert.ok(ticketJson.includes("12 ธ.ค. 2569"), "Expected Thai calendar date in ticket Flex");
   assert.ok(ticketJson.includes("ลงคลิป TikTok ลายมือ"), "Expected event title in ticket Flex");
-  assert.ok(ticketJson.includes("08:00–10:30"), "Expected morning nudge window in ticket Flex");
+  assert.ok(ticketJson.includes("11:15–11:30 น."), "Expected exact pre-event window (15-30m before 11:45) in ticket Flex");
+
+  const untimedTicketFlex = buildSavedEventTicketFlexMessage({
+    title: "วันตรวจสุขภาพ",
+    eventDate: "2026-12-15",
+    liffUrl,
+    assetBaseUrl: appUrl
+  });
+  const untimedTicketJson = assertValidFlex(untimedTicketFlex, "untimedEventTicket");
+  assert.ok(untimedTicketJson.includes("08:00–10:30 น."), "Expected morning nudge window for untimed ticket");
 
   const chatGuideFlex = buildChatGuideFlexMessage("บอส", liffUrl, appUrl);
   const guideJson = assertValidFlex(chatGuideFlex, "chatGuide");
@@ -433,6 +450,7 @@ async function main(): Promise<void> {
     "พรุ่งนี้",
     "อีก 3 วัน",
     "แจ้งเตือนแล้ว",
+    "รอส่งการ์ดเตือนก่อนนัด (11:15–11:30 น.)",
     "รอส่งการ์ดเตือน 08:00–10:30 น.",
     "action=delete_event&eid=ev_today",
     "action=delete_event&eid=ev_tomorrow",

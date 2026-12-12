@@ -4,6 +4,7 @@ import {
   applyPredictionVerdictToState,
   buildMemoryMomentSummary,
   buildMemoryOpeningHook,
+  extractThaiEventTimeMinutes,
   formatCrossDisciplineContext,
   formatUserMemoryForPrompt,
   getBangkokDateIso,
@@ -347,6 +348,53 @@ function main(): void {
       "2026-12-09"
     ),
     null
+  );
+
+  // 9b. Exact-time Thai parsing & 15-30 min pre-event window classification
+  assert.equal(extractThaiEventTimeMinutes("ลงคลิป TikTok ลายมือ (11:45 น.)"), 11 * 60 + 45);
+  assert.equal(extractThaiEventTimeMinutes("ประชุม 10 โมง"), 10 * 60);
+  assert.equal(extractThaiEventTimeMinutes("คุยงานบ่าย 2 ครึ่ง"), 14 * 60 + 30);
+  assert.equal(extractThaiEventTimeMinutes("ไลฟ์ 2 ทุ่ม"), 20 * 60);
+  assert.equal(extractThaiEventTimeMinutes("ทานข้าวเที่ยง"), 12 * 60);
+  assert.equal(extractThaiEventTimeMinutes("ลงคลิป 12.12 ไม่มีเวลา"), null);
+
+  const timedEvent = {
+    id: "timed-1",
+    title: "ลงคลิป TikTok ลายมือ (11:45 น.)",
+    eventDate: "2026-12-12",
+    note: "11:45 น."
+  };
+  assert.equal(
+    classifyUpcomingEventNudge(timedEvent, "2026-12-11", {
+      nowMinuteOfDay: 8 * 60 + 5,
+      inDigestWindow: true
+    }),
+    null,
+    "Timed event must NOT fire on previous day"
+  );
+  assert.equal(
+    classifyUpcomingEventNudge(timedEvent, "2026-12-12", {
+      nowMinuteOfDay: 8 * 60 + 5,
+      inDigestWindow: true
+    }),
+    null,
+    "Timed 11:45 event must NOT fire at 08:05"
+  );
+  assert.equal(
+    classifyUpcomingEventNudge(timedEvent, "2026-12-12", {
+      nowMinuteOfDay: 11 * 60 + 15,
+      inDigestWindow: false
+    }),
+    "pre_event",
+    "Timed 11:45 event MUST fire at 11:15 (30m before)"
+  );
+  assert.equal(
+    classifyUpcomingEventNudge(timedEvent, "2026-12-12", {
+      nowMinuteOfDay: 11 * 60 + 55,
+      inDigestWindow: false
+    }),
+    null,
+    "Timed 11:45 event must stop firing after 11:50 grace window"
   );
   console.log("[verify:memory] 9. Proactive upcoming event nudge classifier: PASS");
 

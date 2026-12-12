@@ -244,6 +244,142 @@ function formatThaiChapterPeriod(dateIso: string): string {
   return monthLabel ? `${monthLabel} ${beShort}` : dateIso.slice(0, 24);
 }
 
+export function formatMinutesAsThaiClock(totalMinutes: number): string {
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.round(totalMinutes)));
+  const hh = String(Math.floor(clamped / 60)).padStart(2, "0");
+  const mm = String(clamped % 60).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
+function parseSingleThaiTimeString(raw?: string | null): number | null {
+  const text = raw?.trim();
+  if (!text) return null;
+
+  // 1. Numeric 24h clock: HH:MM, or (ตอน/เวลา) HH.MM, or HH.MM น. (avoids dates like 12.12)
+  const numericMatch =
+    /(?:(?:ตอน|เวลา)\s*(\d{1,2})[:.](\d{2})|(\d{1,2}):(\d{2})|(\d{1,2})\.(\d{2})\s*น\.?)/u.exec(
+      text
+    );
+  if (numericMatch) {
+    const h = Number(numericMatch[1] ?? numericMatch[3] ?? numericMatch[5]);
+    const m = Number(numericMatch[2] ?? numericMatch[4] ?? numericMatch[6]);
+    if (Number.isInteger(h) && Number.isInteger(m) && h >= 0 && h <= 23 && m >= 0 && m <= 59) {
+      return h * 60 + m;
+    }
+  }
+
+  // 2. เที่ยงคืน / เที่ยง
+  if (/เที่ยงคืน/u.test(text)) {
+    return 0;
+  }
+  if (/เที่ยงครึ่ง/u.test(text)) {
+    return 12 * 60 + 30;
+  }
+  const noonMinMatch = /เที่ยง\s*(\d{1,2})\s*นาที/u.exec(text);
+  if (noonMinMatch) {
+    const mm = Number(noonMinMatch[1]);
+    if (mm >= 0 && mm <= 59) return 12 * 60 + mm;
+  }
+  if (/เที่ยง/u.test(text)) {
+    return 12 * 60;
+  }
+
+  // 3. บ่ายโมง
+  const onePmMatch = /บ่ายโมง(?:\s*(ครึ่ง)|(?:\s*(\d{1,2})\s*นาที))?/u.exec(text);
+  if (onePmMatch) {
+    const extra = onePmMatch[1] ? 30 : onePmMatch[2] ? Number(onePmMatch[2]) : 0;
+    if (extra >= 0 && extra <= 59) return 13 * 60 + extra;
+  }
+
+  // 4. บ่าย 1-5 [โมง]
+  const afternoonMatch = /บ่าย\s*([1-5])(?:\s*โมง)?(?:\s*(ครึ่ง)|(?:\s*(\d{1,2})\s*นาที))?/u.exec(
+    text
+  );
+  if (afternoonMatch) {
+    const h = 12 + Number(afternoonMatch[1]);
+    const extra = afternoonMatch[2] ? 30 : afternoonMatch[3] ? Number(afternoonMatch[3]) : 0;
+    if (extra >= 0 && extra <= 59) return h * 60 + extra;
+  }
+
+  // 5. ตี 1-5
+  const earlyMatch = /ตี\s*([1-5])(?:\s*(ครึ่ง)|(?:\s*(\d{1,2})\s*นาที))?/u.exec(text);
+  if (earlyMatch) {
+    const h = Number(earlyMatch[1]);
+    const extra = earlyMatch[2] ? 30 : earlyMatch[3] ? Number(earlyMatch[3]) : 0;
+    if (extra >= 0 && extra <= 59) return h * 60 + extra;
+  }
+
+  // 6. 1-5 ทุ่ม (19:00 - 23:00)
+  const nightMatch = /([1-5])\s*ทุ่ม(?:\s*(ครึ่ง)|(?:\s*(\d{1,2})\s*นาที))?/u.exec(text);
+  if (nightMatch) {
+    const h = 18 + Number(nightMatch[1]);
+    const extra = nightMatch[2] ? 30 : nightMatch[3] ? Number(nightMatch[3]) : 0;
+    if (extra >= 0 && extra <= 59) return h * 60 + extra;
+  }
+
+  // 7. 1-6 โมงเย็น (13:00 - 18:00)
+  const eveningMatch = /([1-6])\s*โมงเย็น(?:\s*(ครึ่ง)|(?:\s*(\d{1,2})\s*นาที))?/u.exec(
+    text
+  );
+  if (eveningMatch) {
+    const h = 12 + Number(eveningMatch[1]);
+    const extra = eveningMatch[2] ? 30 : eveningMatch[3] ? Number(eveningMatch[3]) : 0;
+    if (extra >= 0 && extra <= 59) return h * 60 + extra;
+  }
+
+  // 8. 6-11 โมง[เช้า]
+  const morningMatch = /(1[01]|[6-9])\s*โมง(?:\s*เช้า)?(?:\s*(ครึ่ง)|(?:\s*(\d{1,2})\s*นาที))?/u.exec(
+    text
+  );
+  if (morningMatch) {
+    const h = Number(morningMatch[1]);
+    const extra = morningMatch[2] ? 30 : morningMatch[3] ? Number(morningMatch[3]) : 0;
+    if (extra >= 0 && extra <= 59) return h * 60 + extra;
+  }
+
+  return null;
+}
+
+/**
+ * Extracts minute-of-day (0..1439) from Thai event title or note if an explicit
+ * clock time was provided; returns null when the reminder is date-only.
+ */
+export function extractThaiEventTimeMinutes(
+  title?: string | null,
+  note?: string | null
+): number | null {
+  return parseSingleThaiTimeString(note) ?? parseSingleThaiTimeString(title);
+}
+
+export function formatEventReminderScheduleTh(
+  title?: string | null,
+  note?: string | null
+): {
+  hasExactTime: boolean;
+  targetTimeLabel: string | null;
+  windowLabel: string;
+  shortStatusLabel: string;
+} {
+  const mins = extractThaiEventTimeMinutes(title, note);
+  if (mins === null) {
+    return {
+      hasExactTime: false,
+      targetTimeLabel: null,
+      windowLabel: "08:00–10:30 น.",
+      shortStatusLabel: "รอส่งการ์ดเตือน 08:00–10:30 น."
+    };
+  }
+  const startClock = formatMinutesAsThaiClock(Math.max(0, mins - 30));
+  const endClock = formatMinutesAsThaiClock(Math.max(0, mins - 15));
+  const windowLabel = `${startClock}–${endClock} น.`;
+  return {
+    hasExactTime: true,
+    targetTimeLabel: `${formatMinutesAsThaiClock(mins)} น.`,
+    windowLabel,
+    shortStatusLabel: `รอส่งการ์ดเตือนก่อนนัด (${windowLabel})`
+  };
+}
+
 function buildEventId(eventDate: string, title: string): string {
   const asciiSlug = title
     .trim()
